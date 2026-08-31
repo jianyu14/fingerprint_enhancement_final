@@ -136,7 +136,8 @@ The interface shows both beside the input, and both are written by
   recorded in the exported report.
 - **Bulk ingestion** - "Select folder" in the interface, and
   `run.py enhance --folder`.
-- **Ridge validation overlay** - the Validation tab. Enhanced ridges are drawn
+- **Ridge validation overlay** - shown in the workspace under "Is the result
+  faithful?", and on its own page of the exported report. Enhanced ridges are drawn
   over the input in green where they follow a genuine ridge and red where they
   do not, with a supported percentage. When the clean reference twin of the
   print is available the comparison is made against that instead, and the

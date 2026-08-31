@@ -120,8 +120,14 @@ def _readings(result, scores=None):
              "share of enhanced ridges that are genuine"),
             ("Ridge recall", f"{scores['ridge_recall']:.3f}",
              "share of genuine ridges recovered"),
+            ("Ridge F1", f"{scores['ridge_f1']:.3f}",
+             "the balance of precision and recall"),
             ("Segmentation IoU", f"{scores['segmentation_iou']:.3f}",
              "agreement with the true print outline"),
+            ("PSNR", f"{scores.get('psnr', float('nan')):.2f} dB",
+             "enhanced greyscale against the clean reference"),
+            ("SSIM", f"{scores.get('ssim', float('nan')):.3f}",
+             "structural similarity to the clean reference"),
         ]
     return rows
 
@@ -140,29 +146,33 @@ def _table(figure, rows, top=0.62, left=0.08):
 
 # --------------------------------------------------------------- pages ---
 
-def _page_summary(pdf, result, name, scores):
+def _page_summary(pdf, result, name, scores, reference=None):
     """Input beside the result, then the readings."""
     figure = plt.figure(figsize=_A4_PORTRAIT)
     _heading(figure, "Fingerprint Enhancement Report",
              f"{name}   ·   "
              + datetime.now().strftime("%d %B %Y, %H:%M"))
 
-    for index, (image, title) in enumerate((
-            (result["input"], "Input"),
-            (result["enhanced"], "1. Enhanced (greyscale)"),
-            (result["binary"], "2. Binary ridge map"))):
-        axes = figure.add_axes([0.06 + index * 0.315, 0.68, 0.27, 0.20])
-        _show(axes, image, title)
+    # Laid out as the application lays it out: the input beside the clean
+    # reference, and the two outputs beneath that pair.
+    top_row = [(result["input"], "Input")]
+    if reference is not None:
+        top_row.append((reference, "Clean reference"))
+    rows = [top_row,
+            [(result["enhanced"], "Enhanced (greyscale)"),
+             (result["binary"], "Binary ridge map")]]
+    for row_index, row in enumerate(rows):
+        for index, (image, title) in enumerate(row):
+            axes = figure.add_axes([0.10 + index * 0.42,
+                                    0.70 - row_index * 0.235, 0.36, 0.185])
+            _show(axes, image, title)
 
-    figure.text(0.5, 0.655,
-                "The enhancement produces two outputs. The greyscale image is "
-                "the enhancement itself, in the sense of\n"
-                "Hong, Wan and Jain equation 26; the binary ridge map is "
-                "derived from it to isolate ridge structures.",
-                ha="center", fontsize=8, color=_MUTED)
-    figure.text(0.5, 0.615, "The readings below describe this print.",
-                ha="center", fontsize=8.5, color=_MUTED)
-    _table(figure, _readings(result, scores), top=0.575)
+    if reference is not None:
+        figure.text(0.5, 0.455,
+                    "The clean reference is what the result is measured "
+                    "against. It is never used to produce the result.",
+                    ha="center", fontsize=8, color=_MUTED)
+    _table(figure, _readings(result, scores), top=0.415)
 
     pdf.savefig(figure)
     plt.close(figure)
@@ -306,13 +316,13 @@ def _page_method(pdf, result):
 # ----------------------------------------------------------------- API ---
 
 def export_single(result, name, out_path, overlay=None, agreement=None,
-                  scores=None):
+                  scores=None, reference=None):
     """Write the full report for one enhanced image. Returns the path."""
     directory = os.path.dirname(os.path.abspath(out_path))
     if directory:
         os.makedirs(directory, exist_ok=True)
     with PdfPages(out_path) as pdf:
-        _page_summary(pdf, result, name, scores)
+        _page_summary(pdf, result, name, scores, reference)
         _page_process(pdf, result, name)
         _page_regions(pdf, result, name)
         if overlay is not None:

@@ -28,6 +28,37 @@ def _open_application(_args):
     desktop_main()
 
 
+def _ground_truth_for(path):
+    """(scores, reference) for one image, or (None, None) with no clean twin.
+
+    The exported report shows and quotes the same ground-truth comparison the
+    application does, so a report produced from the command line is not
+    quietly thinner than one produced from the interface.
+    """
+    import cv2
+    from .config import DEFAULT_CONFIG
+    from .evaluation import groundtruth, metrics
+    from .pipeline import run_file
+    from .shared import dataset
+    from .shared.calibration import calibrate
+
+    reference_path = dataset.find_reference_for(path)
+    if reference_path is None:
+        return None, None
+    info = dataset.parse_image_name(path)
+    clean = calibrate(dataset.read_raw(reference_path),
+                      DEFAULT_CONFIG.calibration)["image"]
+    result = run_file(path, DEFAULT_CONFIG)
+    if clean.shape != result["input"].shape:
+        clean = cv2.resize(clean, (result["input"].shape[1],
+                                   result["input"].shape[0]))
+    level = info.get("level", "Simple")
+    mask, ridges = groundtruth.for_level(clean, level)
+    rotated = groundtruth.rotate(
+        clean, groundtruth.LEVEL_ROTATION.get(level, 0.0), border_value=255)
+    return metrics.evaluate(result, mask, ridges, rotated), rotated
+
+
 def _enhance(args):
     """Enhance one image or a whole folder, writing the results out."""
     import cv2
@@ -75,7 +106,7 @@ def _enhance(args):
             overlay, agreement = validation_overlay(result)
             path = report.export_single(
                 result, name, os.path.join(args.out, name + "_report.pdf"),
-                overlay, agreement)
+                overlay, agreement, *_ground_truth_for(paths[0]))
         else:
             path = report.export_contact_sheet(
                 entries, os.path.join(args.out, "batch_report.pdf"))

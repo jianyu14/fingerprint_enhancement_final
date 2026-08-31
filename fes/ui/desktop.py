@@ -200,7 +200,17 @@ class PipelineApp:
                  font=("Segoe UI Semibold", 8)).pack(anchor="w", padx=6,
                                                      pady=(10, 2))
         self.process_view = tk.Label(inner, bg=BG)
-        self.process_view.pack(anchor="w", padx=4, pady=(0, 10))
+        self.process_view.pack(anchor="w", padx=4, pady=(0, 6))
+
+        tk.Label(inner, text="IS THE RESULT FAITHFUL?", bg=BG, fg=ACCENT,
+                 font=("Segoe UI Semibold", 8)).pack(anchor="w", padx=6,
+                                                     pady=(6, 2))
+        self.check_view = tk.Label(inner, bg=BG)
+        self.check_view.pack(anchor="w", padx=4)
+        self.check_note = tk.Label(inner, text="", bg=BG, fg=MUTE,
+                                   font=("Segoe UI", 8), wraplength=700,
+                                   justify="left")
+        self.check_note.pack(anchor="w", padx=6, pady=(2, 10))
 
     def _bind_wheel(self, canvas):
         """Scroll the canvas with the wheel while the pointer is over it."""
@@ -495,8 +505,7 @@ class PipelineApp:
 
     # One size for the two main images, one for every process step, so the
     # panels line up and none of them is cropped.
-    _MAIN_PANEL = (240, 285)
-    _MAIN_PANEL_4 = (200, 240)
+    _MAIN_PANEL = (235, 275)
     _STEP_PANEL = (150, 175)
 
     def _captioned(self, image, title, caption=None, size=None):
@@ -531,28 +540,53 @@ class PipelineApp:
         except Exception:
             label.configure(text="[preview unavailable]", fg=MUTE)
 
+    def _rows(self, rows):
+        """Stack rows of panels, padding short rows so the edges line up."""
+        width = max(sum(panel.shape[1] for panel in row) for row in rows)
+        stacked = []
+        for row in rows:
+            band = np.hstack(row)
+            if band.shape[1] < width:
+                band = cv2.copyMakeBorder(
+                    band, 0, 0, 0, width - band.shape[1],
+                    cv2.BORDER_CONSTANT, value=self._BGR_BG)
+            stacked.append(band)
+        return np.vstack(stacked)
+
     def _render_workspace(self, result):
-        # Every panel is the same size, and each is small enough that the
-        # pair and the whole process strip fit the window together.
-        size = (self._MAIN_PANEL_4 if self._reference is not None
-                else self._MAIN_PANEL)
-        panels = [
-            self._captioned(result["input"], "INPUT",
-                            "the image as captured", size),
-            self._captioned(result["enhanced"], "1. ENHANCED (GREYSCALE)",
-                            "the enhancement, for matching", size),
-            self._captioned(result["binary"], "2. BINARY RIDGE MAP",
-                            "ridges isolated, for features", size)]
+        size = self._MAIN_PANEL
+        # The input sits beside the clean reference, so the degraded capture
+        # and what it should look like can be compared directly; the two
+        # outputs sit beneath them, against that pair.
+        top = [self._captioned(result["input"], "INPUT",
+                               "the image as captured", size)]
         if self._reference is not None:
-            # Shown last and captioned plainly, because it is NOT an input to
-            # the enhancement: the system never sees it while producing the
-            # result, it is only what the result is afterwards measured
-            # against.
-            panels.append(self._captioned(
+            # Captioned plainly because it is NOT an input to the enhancement:
+            # the system never sees it while producing the result, it is only
+            # what the result is afterwards measured against.
+            top.append(self._captioned(
                 self._reference, "CLEAN REFERENCE",
                 "scoring only, not used to enhance", size))
-        pair = np.hstack(panels)
-        self._show(self.before_after, pair, (pair.shape[1], pair.shape[0]))
+        bottom = [
+            self._captioned(result["enhanced"], "ENHANCED (GREYSCALE)",
+                            "the enhancement, for matching", size),
+            self._captioned(result["binary"], "BINARY RIDGE MAP",
+                            "ridges isolated, for features", size)]
+        grid = self._rows([top, bottom])
+        self._show(self.before_after, grid, (grid.shape[1], grid.shape[0]))
+
+        # The faithfulness check belongs in the application, not only in the
+        # exported report; it was appearing in the PDF alone.
+        overlay, agreement = pipeline.validation_overlay(result)
+        panel = self._captioned(
+            overlay, "RIDGE VALIDATION",
+            f"{agreement:.0f}% of drawn ridges are supported", size)
+        self._show(self.check_view, panel, (panel.shape[1], panel.shape[0]))
+        self.check_note.config(
+            text=f"Green: the enhanced ridge follows a genuine ridge in the "
+                 f"input.   Red: no support in the input.   "
+                 f"Supported: {agreement:.0f}%.",
+            fg=(GOOD if agreement >= 80 else WARN))
 
         panels = [self._captioned(image, title, caption, self._STEP_PANEL)
                   for title, image, caption in result["stages"]]
@@ -734,7 +768,7 @@ class PipelineApp:
         try:
             overlay, agreement = pipeline.validation_overlay(self._result)
             report.export_single(self._result, name, path, overlay, agreement,
-                                 self._scores)
+                                 self._scores, self._reference)
         except Exception as error:
             messagebox.showerror("Export failed", str(error))
             return
