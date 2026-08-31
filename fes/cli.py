@@ -110,11 +110,13 @@ def _video(args):
         source = video.build_demo_video(
             os.path.join(source, "*.*"),
             os.path.join(args.out, "video_in.mp4"))
-        print(f"Demo video assembled: {source}")
+        print(f"Fallback clip assembled from stills: {source}")
     summary = video.process_stream(
         source, out_path=os.path.join(args.out, "video_annotated.mp4"),
-        max_frames=args.max_frames)
-    print(f"Processed {summary['frames']} frames -> {summary['output']}")
+        max_frames=args.max_frames, fast=args.fast)
+    print(f"Processed {summary['frames']} frames from {summary['source']} "
+          f"at {summary['mean_fps']:.1f} fps ({summary['mode']} mode)")
+    print(f"Written: {summary['output']}")
 
 
 def build_parser():
@@ -165,8 +167,11 @@ def build_parser():
     video = subparsers.add_parser(
         "video", help="run the pipeline over a video, frame by frame")
     video.add_argument("--source", required=True,
-                       help="a video file, or a folder of images to "
-                            "assemble into one")
+                       help="a camera index (0), a video file, or a folder "
+                            "of images to assemble into a fallback clip")
+    video.add_argument("--fast", action="store_true",
+                       help="process at reduced resolution for a higher "
+                            "frame rate")
     video.add_argument("--out", default="outputs")
     video.add_argument("--max-frames", type=int, default=60)
 

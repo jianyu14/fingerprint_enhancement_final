@@ -99,7 +99,8 @@ def _standardise(values):
     return (values - float(values.mean())) / spread
 
 
-def segment(image, amplitude_blocks, valid, block=16):
+def segment(image, amplitude_blocks, valid, block=16,
+            grow=SEGMENT_GROW):
     """Identify the fingerprint region and return a pixel mask.
 
     The block score combines the x-signature amplitude, which responds to
@@ -143,10 +144,10 @@ def segment(image, amplitude_blocks, valid, block=16):
     score_pixels = cv2.resize(scaled.astype(np.float32), (width, height),
                               interpolation=cv2.INTER_LINEAR)
     mask = ((score_pixels >= threshold) & (valid > 0)).astype(np.uint8) * 255
-    return _clean_mask(mask, block, valid)
+    return _clean_mask(mask, block, valid, grow)
 
 
-def _clean_mask(mask, block, valid=None):
+def _clean_mask(mask, block, valid=None, grow=SEGMENT_GROW):
     """Turn a raw block decision into one solid, smooth-edged region.
 
     Opening removes isolated background blocks that survived the threshold,
@@ -171,9 +172,9 @@ def _clean_mask(mask, block, valid=None):
     cv2.floodFill(flood, border, (0, 0), 255)
     mask = mask | cv2.bitwise_not(flood)
 
-    if SEGMENT_GROW > 0:
+    if grow > 0:
         mask = cv2.dilate(mask, cv2.getStructuringElement(
-            cv2.MORPH_ELLIPSE, (2 * SEGMENT_GROW + 1, 2 * SEGMENT_GROW + 1)))
+            cv2.MORPH_ELLIPSE, (2 * grow + 1, 2 * grow + 1)))
         if valid is not None:
             mask = cv2.bitwise_and(mask, valid)   # never grow into the padding
 
@@ -217,7 +218,8 @@ def _close_small_gaps(pixel_map, inside):
     return np.where(reinstate[labels], RECOVERABLE, pixel_map).astype(np.uint8)
 
 def region_mask(mask, amplitude_blocks, coherence_blocks, frequency_valid,
-                block=16, shape=None):
+                block=16, shape=None,
+                unrecoverable=UNRECOVERABLE_AMPLITUDE):
     """Classify every block into one of the three regions of section 2.6.
 
     2 (well-defined)   ridge structure is intact: the x-signature has a strong
@@ -246,7 +248,7 @@ def region_mask(mask, amplitude_blocks, coherence_blocks, frequency_valid,
     # A block can lie inside the print and still be beyond recovery, which is
     # the distinction the paper draws. Those areas are excluded from filtering
     # rather than being given ridges on no evidence.
-    hopeless = inside & (amplitude_blocks < UNRECOVERABLE_AMPLITUDE)
+    hopeless = inside & (amplitude_blocks < unrecoverable)
 
     block_map = np.where(inside, RECOVERABLE, UNRECOVERABLE).astype(np.uint8)
     block_map[well_defined] = WELL_DEFINED
@@ -317,7 +319,8 @@ def gabor_kernel(wavelength, phi, sigma_x=SIGMA_X, sigma_y=SIGMA_Y,
 
 
 def filter_bank(normalised, orientation, wavelength_map,
-                orientations=ORIENTATIONS, frequencies=FREQUENCIES):
+                orientations=ORIENTATIONS, frequencies=FREQUENCIES,
+                kernel_size=KERNEL_SIZE, sigma=SIGMA_X):
     """Apply a bank tuned in both orientation and frequency.
 
     Each pixel takes its response from the filter whose orientation and
@@ -348,7 +351,8 @@ def filter_bank(normalised, orientation, wavelength_map,
             selected = (angle_index == a) & (wavelength_index == f)
             if not selected.any():
                 continue
-            kernel = gabor_kernel(bands[f], phi)
+            kernel = gabor_kernel(bands[f], phi, sigma, sigma,
+                                  kernel_size)
             filtered = cv2.filter2D(source, cv2.CV_32F, kernel,
                                     borderType=cv2.BORDER_REPLICATE)
             response[selected] = filtered[selected]
@@ -369,13 +373,18 @@ def _feather(mask, width=6):
     return np.clip(distance / float(width), 0.0, 1.0)
 
 
-def enhance(normalised, orientation, wavelength_map, region_pixels):
+def enhance(normalised, orientation, wavelength_map, region_pixels,
+            response=None):
     """Enhanced greyscale print: dark ridges on a white background.
 
     Following equation 26, unrecoverable pixels are set to white rather than
     filtered, so the output never shows ridges the input gives no evidence for.
+
+    ``response`` lets a caller that has already run the filter bank pass the
+    result in, so the bank is not evaluated twice for the same image.
     """
-    response = filter_bank(normalised, orientation, wavelength_map)
+    if response is None:
+        response = filter_bank(normalised, orientation, wavelength_map)
     inside = region_pixels > UNRECOVERABLE
 
     # Ridges are dark in the source, so they produce a negative response;
@@ -394,7 +403,7 @@ def enhance(normalised, orientation, wavelength_map, region_pixels):
 
 
 def binarise(normalised, orientation, wavelength_map, region_pixels,
-             min_ridge_area=6):
+             min_ridge_area=6, response=None):
     """Binary ridge map.
 
     The Gabor kernel has zero mean, so the sign of its response is already the
@@ -402,8 +411,12 @@ def binarise(normalised, orientation, wavelength_map, region_pixels,
     The previous implementation thresholded adaptively over an 11 px window -
     barely larger than one ridge period - and then dilated the result by 2 px,
     which merged neighbouring ridges; neither step is used here.
+
+    ``response`` lets a caller share one evaluation of the filter bank with
+    ``enhance``; the bank is the single most expensive step in the pipeline.
     """
-    response = filter_bank(normalised, orientation, wavelength_map)
+    if response is None:
+        response = filter_bank(normalised, orientation, wavelength_map)
     ridges = ((response < 0) & (region_pixels > UNRECOVERABLE)).astype(np.uint8)
 
     # Discard specks too small to be a ridge fragment.

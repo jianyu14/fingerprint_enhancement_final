@@ -95,13 +95,23 @@ use.
 
 ## Extra efforts
 
-- **PDF reporting** - `fes/reporting/report.py`; the "Export PDF" button
-  in the interface, `run.py enhance --pdf` for a single image, and a contact sheet for
-  a batch.
-- **Video processing** - `fes/ui/video.py` and the Video tab;
-  per-frame enhancement of a stream, with a demo video assembled from a folder
-  of images.
-- **Bulk ingestion** - "Bulk: select folder" in the interface, and
+- **PDF reporting** - `fes/reporting/report.py`; the "Export PDF" button in
+  the interface, `run.py enhance --pdf` for a single image, and a contact
+  sheet for a batch. The report is progressive rather than a dump of images:
+  input beside result with the readings and what each one means, then the
+  process one stage at a time with the numbers that stage measured, then the
+  region classification, the faithfulness check, and the settings used.
+- **Video processing** - `fes/ui/video.py` and the Video tab. A camera index
+  or a video file is ingested as a genuine stream and enhanced frame by frame;
+  a folder of stills can be assembled into a clip as a labelled fallback for
+  demonstrating the feature where no camera is available. The measured frame
+  rate is drawn on every frame - see the note on throughput below.
+- **Adjustable parameters** - the Gabor kernel size and envelope width, block
+  size, denoising strength, boundary growth and the unrecoverable threshold
+  are exposed as controls in the interface. Moving one re-runs the pipeline so
+  its effect on the result is visible immediately, and the settings used are
+  recorded in the exported report.
+- **Bulk ingestion** - "Select folder" in the interface, and
   `run.py enhance --folder`.
 - **Ridge validation overlay** - the Validation tab. Enhanced ridges are drawn
   over the input in green where they follow a genuine ridge and red where they
@@ -138,6 +148,20 @@ all - green well-defined, orange recoverable, dark unrecoverable:
 
 Figures are produced by `python run.py figures`, and the methodology
 flowchart by `python run.py flowchart`.
+
+## Throughput
+
+The full pipeline costs about **530 ms per 300 x 400 frame**, which is roughly
+**2 frames per second**. That is useful for batch work but is **not real-time**,
+and no claim of real-time performance is made. A fast mode processes a
+reduced-resolution copy and reaches roughly **8 frames per second** at some
+cost in fine ridge detail. The rate is measured at run time and drawn on each
+frame, so it can be read off the output rather than taken on trust.
+
+The single largest cost is the Gabor bank. The greyscale and binary outputs
+are two readings of the same filter response, so it is evaluated once and
+shared; evaluating it twice, as an earlier version did, cost 20 per cent of
+the total run time for no benefit.
 
 ## Evaluation method
 

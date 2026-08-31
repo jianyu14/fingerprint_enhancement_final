@@ -142,9 +142,8 @@ def visualise(orientation):
 
 
 
-def run(normalised, cfg=None):
+def run(normalised, block=BLOCK):
     """Pipeline entry point: block orientation, block coherence, pixel field."""
-    block = getattr(cfg, "block", BLOCK) if cfg else BLOCK
     orientation, coherence_blocks = estimate_blocks(normalised, block)
     return {
         "orientation_blocks": orientation,

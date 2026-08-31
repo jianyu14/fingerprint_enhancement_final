@@ -65,31 +65,41 @@ def run(image, cfg=None, want_stages=False):
     Returns a dictionary holding every intermediate product the interface,
     the report and the evaluation harness need.
     """
+    tune = (cfg or DEFAULT_CONFIG).tunables
+
     # M1: clean the image and recover which pixels carry real captured data.
-    pre = m1.run(image, getattr(cfg, "preprocess", None) if cfg else None)
+    pre = m1.run(image, tune.denoise_strength)
     denoised = pre["image"]
     normalised = pre["normalised"]
 
     # M2: ridge orientation field, estimated and smoothed on the block grid.
-    field = m2.run(normalised)
+    field = m2.run(normalised, tune.block_size)
     block = field["block"]
 
     # M3: ridge frequency image, plus the x-signature shape features that the
     # region-mask classifier needs.
-    freq = m3.run(normalised, field["orientation_blocks"])
+    freq = m3.run(normalised, field["orientation_blocks"], block)
     wavelength_map = m3.to_pixels(freq["wavelength_blocks"], image.shape)
 
-    # M4: segment the print, classify its blocks into the three regions, then
-    # filter only where there is evidence of recoverable ridge structure.
-    mask = m4.segment(denoised, freq["amplitude"], pre["valid"], block)
+    # M4: segment the print, classify it into the three regions, then filter
+    # only where there is evidence of recoverable ridge structure.
+    mask = m4.segment(denoised, freq["amplitude"], pre["valid"], block,
+                      tune.segment_grow)
     region_blocks, region_pixels, region_stats = m4.region_mask(
         mask, freq["amplitude"], field["coherence_blocks"], freq["valid"],
-        block, image.shape)
+        block, image.shape, tune.unrecoverable_amplitude)
 
+    # The Gabor bank is the most expensive step in the pipeline, and the
+    # greyscale and binary outputs are two readings of the same filter
+    # response, so it is evaluated once and shared rather than twice.
+    response = m4.filter_bank(normalised, field["orientation"],
+                              wavelength_map,
+                              kernel_size=tune.gabor_kernel,
+                              sigma=tune.gabor_sigma)
     enhanced = m4.enhance(normalised, field["orientation"], wavelength_map,
-                          region_pixels)
+                          region_pixels, response=response)
     binary = m4.binarise(normalised, field["orientation"], wavelength_map,
-                         region_pixels)
+                         region_pixels, response=response)
 
     result = {
         "input": image,
@@ -107,6 +117,7 @@ def run(image, cfg=None, want_stages=False):
         "wavelength": freq["median_wavelength"],
         "frequency_valid_pct": 100.0 * float(freq["valid"].mean()),
         "block": block,
+        "tunables": tune,
         "mask": mask,
         "region_blocks": region_blocks,
         "region_map": region_pixels,
@@ -115,15 +126,26 @@ def run(image, cfg=None, want_stages=False):
         "binary": binary,
     }
     if want_stages:
-        result["stages"] = {
-            "1. Denoised": denoised,
-            "2. Orientation": m2.visualise(field["orientation"]),
-            "3. Ridge frequency": m3.visualise(freq["wavelength_blocks"],
-                                               image.shape),
-            "4. Region mask": m4.region_overlay(region_pixels),
-            "5. Enhanced": enhanced,
-            "6. Binary": binary,
-        }
+        # The stages are the steps BETWEEN the input and the result, in order.
+        # The input and the enhanced output are shown separately and at a
+        # larger size, so repeating them here would only take up room.
+        result["stages"] = [
+            ("1. Denoised", denoised,
+             f"noise sigma {pre['noise_sigma']:.1f}, "
+             f"{pre['impulse_pct']:.1f}% impulse repaired"),
+            ("2. Orientation field", m2.visualise(field["orientation"]),
+             f"{block} px blocks, "
+             f"mean coherence {field['coherence_blocks'].mean():.2f}"),
+            ("3. Ridge frequency", m3.visualise(freq["wavelength_blocks"],
+                                                image.shape),
+             f"{freq['median_wavelength']:.1f} px spacing, "
+             f"{100 * freq['valid'].mean():.0f}% measured"),
+            ("4. Region mask", m4.region_overlay(region_pixels),
+             f"{region_stats['well_defined_pct']:.0f}% well-defined, "
+             f"{region_stats['recoverable_pct']:.0f}% recoverable"),
+            ("5. Binary ridges", binary,
+             f"{region_stats['print_coverage_pct']:.0f}% of frame is print"),
+        ]
     return result
 
 

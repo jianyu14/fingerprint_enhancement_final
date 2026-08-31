@@ -215,7 +215,6 @@ def visualise(wavelength_blocks, shape):
     return cv2.applyColorMap(scaled.astype(np.uint8), cv2.COLORMAP_VIRIDIS)
 
 
-def run(normalised, orientation_blocks, cfg=None):
+def run(normalised, orientation_blocks, block=BLOCK):
     """Pipeline entry point."""
-    block = getattr(cfg, "block", BLOCK) if cfg else BLOCK
     return estimate(normalised, orientation_blocks, block)

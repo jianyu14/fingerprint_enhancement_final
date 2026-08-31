@@ -1,9 +1,20 @@
-# Mode B GUI - Fingerprint Enhancement System (end-to-end working solution).
-"""Desktop interface for the integrated fingerprint enhancement pipeline.
+# Mode B interface - the desktop application.
+"""A single workspace showing the input, the whole process, and the result.
 
-Tabs: Enhance, Pipeline stages, Validation, Object detection, Dashboard,
-Video. Bulk ingestion from a folder and PDF export of the results are both
-supported. No member names appear in the interface.
+The screen is laid out so that the three questions a user actually has are
+answered without navigating anywhere:
+
+    what did I put in, and what came out    the pair of large images at the top
+    what did the system do to it            the process strip beneath them
+    what do the numbers mean                the readings panel on the right
+
+An earlier version split those across separate tabs, so the input and the
+result were never visible together and the process was never visible as one
+thing. Object detection and video remain separate views because they are
+different tasks rather than steps of this one.
+
+Parameters that change the method's decisions are exposed as controls along
+the bottom, so their effect can be seen immediately rather than reasoned about.
 """
 
 import os
@@ -20,12 +31,12 @@ except ImportError:                     # headless environment
 import cv2
 import numpy as np
 
+from .. import pipeline
+from ..config import DEFAULT_CONFIG, TUNABLE_CONTROLS, PipelineConfig
+from ..evaluation import groundtruth, metrics
+from ..reporting import report
 from ..shared import dataset, detection
 from ..shared.calibration import calibrate
-from ..config import DEFAULT_CONFIG
-from ..evaluation import groundtruth, metrics
-from .. import pipeline
-from ..reporting import report as pdf_report
 
 BG = "#0F172A"
 PANEL = "#1E293B"
@@ -35,19 +46,21 @@ MUTE = "#94A3B8"
 ACCENT = "#38BDF8"
 GOOD = "#22C55E"
 WARN = "#F97316"
+BAD = "#EF4444"
 
 
 class PipelineApp:
-    """The application window and all of its tabs."""
+    """The application window."""
 
     def __init__(self, root):
         self.root = root
         root.title("Fingerprint Enhancement System - BMDS2133 (Mode B)")
-        root.geometry("1180x850")
+        root.geometry("1320x900")
+        root.minsize(1100, 760)
         root.configure(bg=BG)
 
         self.status = tk.StringVar(value="Select a fingerprint image to begin.")
-        self.out_dir = "outputs"
+        self.out_dir = os.path.abspath("outputs")
         os.makedirs(self.out_dir, exist_ok=True)
 
         self.events = queue.Queue()
@@ -56,12 +69,16 @@ class PipelineApp:
         self._scores = None
         self._batch = []
         self._foreground = None
+        self._objects = []
+        self._tunables = DEFAULT_CONFIG.tunables
+        self._sliders = {}
+        self._video_stop = False
 
         self._style()
         self._build()
         root.after(120, self._drain)
 
-    # ------------------------------------------------------------- layout ---
+    # ------------------------------------------------------------ styling ---
 
     def _style(self):
         style = ttk.Style()
@@ -83,15 +100,18 @@ class PipelineApp:
         style.map("G.TButton", background=[("active", "#334155")])
         style.configure("TCombobox", fieldbackground=PANEL2,
                         background=PANEL2, foreground=INK)
+        style.configure("W.Horizontal.TScale", background=PANEL)
+
+    # ------------------------------------------------------------- layout ---
 
     def _build(self):
         header = tk.Frame(self.root, bg=BG)
-        header.pack(fill="x", padx=16, pady=(14, 6))
+        header.pack(fill="x", padx=16, pady=(12, 4))
         tk.Label(header, text="Fingerprint Enhancement System", bg=BG, fg=INK,
-                 font=("Segoe UI Semibold", 17)).pack(side="left")
-        tk.Label(header, text="Hong-Wan-Jain orientation and frequency method"
-                 " - Mode B", bg=BG, fg=MUTE,
-                 font=("Segoe UI", 10)).pack(side="left", padx=12)
+                 font=("Segoe UI Semibold", 16)).pack(side="left")
+        tk.Label(header, text="orientation and frequency Gabor method, "
+                 "after Hong, Wan and Jain (1998)", bg=BG, fg=MUTE,
+                 font=("Segoe UI", 9)).pack(side="left", padx=12)
 
         bar = tk.Frame(self.root, bg=PANEL)
         bar.pack(fill="x", padx=16)
@@ -99,24 +119,19 @@ class PipelineApp:
         row.pack(fill="x", padx=10, pady=8)
         ttk.Button(row, text="Select image", style="A.TButton",
                    command=self.pick_image).pack(side="left")
-        ttk.Button(row, text="Bulk: select folder", style="G.TButton",
-                   command=self.pick_folder).pack(side="left", padx=8)
-        self.batch_box = ttk.Combobox(row, width=26, state="readonly")
+        ttk.Button(row, text="Select folder", style="G.TButton",
+                   command=self.pick_folder).pack(side="left", padx=6)
+        self.batch_box = ttk.Combobox(row, width=24, state="readonly")
         self.batch_box.pack(side="left", padx=6)
         self.batch_box.bind("<<ComboboxSelected>>", self._pick_from_batch)
-        ttk.Button(row, text="Export PDF", style="G.TButton",
-                   command=self.export_pdf).pack(side="left", padx=8)
-        self.info = tk.Label(row, text="No image.", bg=PANEL, fg=MUTE,
-                             font=("Segoe UI", 10))
-        self.info.pack(side="left", padx=8)
+        self.info = tk.Label(row, text="No image loaded.", bg=PANEL, fg=MUTE,
+                             font=("Segoe UI", 9))
+        self.info.pack(side="left", padx=10)
 
         self.tabs = ttk.Notebook(self.root)
-        self.tabs.pack(fill="both", expand=True, padx=16, pady=10)
-        self._tab_enhance()
-        self._tab_pipeline()
-        self._tab_validation()
+        self.tabs.pack(fill="both", expand=True, padx=16, pady=8)
+        self._tab_workspace()
         self._tab_detection()
-        self._tab_dashboard()
         self._tab_video()
 
         footer = tk.Frame(self.root, bg=PANEL)
@@ -125,40 +140,109 @@ class PipelineApp:
                  anchor="w", font=("Segoe UI", 9)).pack(fill="x", padx=12,
                                                         pady=5)
 
-    def _tab_enhance(self):
+    def _tab_workspace(self):
         tab = tk.Frame(self.tabs, bg=BG)
-        self.tabs.add(tab, text="Enhance")
-        self.enhance_view = tk.Label(tab, bg=BG)
-        self.enhance_view.pack(fill="both", expand=True, padx=8, pady=8)
-        self.enhance_note = tk.Label(tab, text="", bg=BG, fg=MUTE,
-                                     font=("Segoe UI", 9), wraplength=1080)
-        self.enhance_note.pack(pady=4)
+        self.tabs.add(tab, text="Workspace")
 
-    def _tab_pipeline(self):
-        tab = tk.Frame(self.tabs, bg=BG)
-        self.tabs.add(tab, text="Pipeline stages")
-        self.pipeline_view = tk.Label(tab, bg=BG)
-        self.pipeline_view.pack(fill="both", expand=True, padx=8, pady=8)
-        tk.Label(tab, text="M1 denoise and normalise -> M2 orientation field "
-                 "-> M3 ridge frequency image -> M4 region mask and Gabor "
-                 "filtering -> binary ridge map.", bg=BG, fg=MUTE,
-                 font=("Segoe UI", 9), wraplength=1080).pack(pady=4)
+        body = tk.Frame(tab, bg=BG)
+        body.pack(fill="both", expand=True)
+        left = tk.Frame(body, bg=BG)
+        left.pack(side="left", fill="both", expand=True)
+        right = tk.Frame(body, bg=PANEL, width=290)
+        right.pack(side="right", fill="y", padx=(8, 0))
+        right.pack_propagate(False)
 
-    def _tab_validation(self):
-        tab = tk.Frame(self.tabs, bg=BG)
-        self.tabs.add(tab, text="Validation")
-        self.validation_view = tk.Label(tab, bg=BG)
-        self.validation_view.pack(fill="both", expand=True, padx=8, pady=8)
-        self.validation_note = tk.Label(tab, text="", bg=BG, fg=MUTE,
-                                        font=("Segoe UI", 10), wraplength=1080)
-        self.validation_note.pack(pady=4)
-        tk.Label(tab, text="Green: the enhanced ridge follows a genuine ridge. "
-                 "Red: no support in the image. When the clean reference twin "
-                 "of the print is available it is used as ground truth; "
-                 "otherwise the ridges visible in the input are used. This "
-                 "verifies the enhancement restores ridges rather than "
-                 "inventing them.", bg=BG, fg=MUTE, font=("Segoe UI", 9),
-                 wraplength=1080).pack(pady=4)
+        # Input beside the result.
+        top = tk.Frame(left, bg=BG)
+        top.pack(fill="both", expand=True, pady=(0, 6))
+        self.before_after = tk.Label(top, bg=BG)
+        self.before_after.pack(fill="both", expand=True)
+
+        # The complete process, in order.
+        strip = tk.Frame(left, bg=PANEL)
+        strip.pack(fill="x", pady=(0, 6))
+        tk.Label(strip, text="THE COMPLETE PROCESS", bg=PANEL, fg=ACCENT,
+                 font=("Segoe UI Semibold", 8)).pack(anchor="w", padx=10,
+                                                     pady=(6, 0))
+        self.process_view = tk.Label(strip, bg=PANEL)
+        self.process_view.pack(fill="x", padx=8, pady=6)
+
+        # Controls.
+        controls = tk.Frame(left, bg=PANEL)
+        controls.pack(fill="x")
+        head = tk.Frame(controls, bg=PANEL)
+        head.pack(fill="x", padx=10, pady=(6, 0))
+        tk.Label(head, text="SETTINGS", bg=PANEL, fg=ACCENT,
+                 font=("Segoe UI Semibold", 8)).pack(side="left")
+        tk.Label(head, text="move a slider to see its effect on the result",
+                 bg=PANEL, fg=MUTE, font=("Segoe UI", 8)).pack(side="left",
+                                                               padx=8)
+        grid = tk.Frame(controls, bg=PANEL)
+        grid.pack(fill="x", padx=10, pady=4)
+        for index, spec in enumerate(TUNABLE_CONTROLS):
+            self._slider(grid, spec, index // 3, index % 3)
+
+        buttons = tk.Frame(controls, bg=PANEL)
+        buttons.pack(fill="x", padx=10, pady=(2, 8))
+        ttk.Button(buttons, text="Save results", style="A.TButton",
+                   command=self.save_results).pack(side="left")
+        ttk.Button(buttons, text="Export PDF", style="G.TButton",
+                   command=self.export_pdf).pack(side="left", padx=6)
+        ttk.Button(buttons, text="Open output folder", style="G.TButton",
+                   command=self.open_output_folder).pack(side="left")
+        ttk.Button(buttons, text="Reset settings", style="G.TButton",
+                   command=self.reset_settings).pack(side="left", padx=6)
+        self.out_label = tk.Label(buttons, text=self.out_dir, bg=PANEL,
+                                  fg=MUTE, font=("Segoe UI", 8))
+        self.out_label.pack(side="left", padx=10)
+
+        # Readings.
+        tk.Label(right, text="READINGS", bg=PANEL, fg=ACCENT,
+                 font=("Segoe UI Semibold", 9)).pack(anchor="w", padx=12,
+                                                     pady=(10, 2))
+        self.readings = tk.Frame(right, bg=PANEL)
+        self.readings.pack(fill="both", expand=True, padx=4)
+        tk.Label(self.readings, text="Load an image to see the readings.",
+                 bg=PANEL, fg=MUTE, font=("Segoe UI", 9),
+                 wraplength=260).pack(padx=10, pady=10)
+
+    def _slider(self, parent, spec, row, column):
+        attribute, label, low, high, step, is_int = spec
+        holder = tk.Frame(parent, bg=PANEL)
+        holder.grid(row=row, column=column, sticky="ew", padx=6, pady=2)
+        parent.grid_columnconfigure(column, weight=1)
+
+        caption = tk.Label(holder, text=label, bg=PANEL, fg=MUTE,
+                           font=("Segoe UI", 8), width=18, anchor="w")
+        caption.pack(side="left")
+        value = getattr(self._tunables, attribute)
+        variable = tk.DoubleVar(value=float(low if value is None else value))
+        readout = tk.Label(holder, text="auto" if value is None else str(value),
+                           bg=PANEL, fg=INK, font=("Consolas", 8), width=6)
+        readout.pack(side="right")
+
+        def changed(_event=None):
+            raw = variable.get()
+            snapped = round(raw / step) * step
+            snapped = max(low, min(high, snapped))
+            if is_int:
+                snapped = int(snapped)
+                if attribute == "gabor_kernel" and snapped % 2 == 0:
+                    snapped += 1        # the kernel must have a centre pixel
+            # Zero denoising means "decide automatically", which is the default.
+            stored = None if (attribute == "denoise_strength"
+                              and snapped <= 0) else snapped
+            readout.config(text="auto" if stored is None
+                           else (f"{stored:g}"))
+            self._tunables = self._tunables.replace(**{attribute: stored})
+            self._rerun_if_loaded()
+
+        scale = ttk.Scale(holder, from_=low, to=high, variable=variable,
+                          orient="horizontal", style="W.Horizontal.TScale",
+                          command=lambda _v: None)
+        scale.pack(side="left", fill="x", expand=True, padx=6)
+        scale.bind("<ButtonRelease-1>", changed)
+        self._sliders[attribute] = (variable, readout, spec)
 
     def _tab_detection(self):
         tab = tk.Frame(self.tabs, bg=BG)
@@ -166,17 +250,8 @@ class PipelineApp:
         self.detection_view = tk.Label(tab, bg=BG)
         self.detection_view.pack(fill="both", expand=True, padx=8, pady=8)
         self.detection_note = tk.Label(tab, text="", bg=BG, fg=MUTE,
-                                       font=("Segoe UI", 9), wraplength=1080)
+                                       font=("Segoe UI", 9), wraplength=1100)
         self.detection_note.pack(pady=4)
-
-    def _tab_dashboard(self):
-        tab = tk.Frame(self.tabs, bg=BG)
-        self.tabs.add(tab, text="Dashboard")
-        self.dashboard = tk.Frame(tab, bg=PANEL)
-        self.dashboard.pack(fill="both", expand=True, padx=8, pady=8)
-        tk.Label(self.dashboard, text="Run an image to see the summary.",
-                 bg=PANEL, fg=MUTE,
-                 font=("Segoe UI", 11)).pack(padx=12, pady=12)
 
     def _tab_video(self):
         tab = tk.Frame(self.tabs, bg=BG)
@@ -185,17 +260,44 @@ class PipelineApp:
         panel.pack(fill="x", padx=8, pady=8)
         row = tk.Frame(panel, bg=PANEL)
         row.pack(fill="x", padx=10, pady=8)
-        ttk.Button(row, text="Select video / folder", style="G.TButton",
-                   command=self.pick_video).pack(side="left")
-        self.video_src = tk.StringVar()
-        tk.Entry(row, textvariable=self.video_src, width=40, bg=PANEL2,
+
+        tk.Label(row, text="Source", bg=PANEL, fg=MUTE,
+                 font=("Segoe UI", 9)).pack(side="left")
+        self.video_src = tk.StringVar(value="0")
+        tk.Entry(row, textvariable=self.video_src, width=38, bg=PANEL2,
                  fg=INK, insertbackground=INK,
                  relief="flat").pack(side="left", padx=8, ipady=4)
-        self.video_btn = ttk.Button(row, text="Process", style="A.TButton",
+        ttk.Button(row, text="Camera", style="G.TButton",
+                   command=lambda: self.video_src.set("0")).pack(side="left")
+        ttk.Button(row, text="Video file...", style="G.TButton",
+                   command=self.pick_video_file).pack(side="left", padx=6)
+        ttk.Button(row, text="Image folder...", style="G.TButton",
+                   command=self.pick_video_folder).pack(side="left")
+
+        row2 = tk.Frame(panel, bg=PANEL)
+        row2.pack(fill="x", padx=10, pady=(0, 8))
+        self.video_fast = tk.BooleanVar(value=True)
+        tk.Checkbutton(row2, text="Fast mode (reduced resolution)",
+                       variable=self.video_fast, bg=PANEL, fg=INK,
+                       selectcolor=PANEL2, activebackground=PANEL,
+                       activeforeground=INK,
+                       font=("Segoe UI", 9)).pack(side="left")
+        self.video_btn = ttk.Button(row2, text="Start", style="A.TButton",
                                     command=self.start_video)
-        self.video_btn.pack(side="left", padx=8)
+        self.video_btn.pack(side="left", padx=10)
+        self.video_stop_btn = ttk.Button(row2, text="Stop", style="G.TButton",
+                                         command=self.stop_video,
+                                         state="disabled")
+        self.video_stop_btn.pack(side="left")
+
         self.video_view = tk.Label(tab, bg=BG)
         self.video_view.pack(fill="both", expand=True, padx=8, pady=6)
+        tk.Label(tab, text="A camera index (0) or a video file is a genuine "
+                 "stream. An image folder is assembled into a clip as a "
+                 "fallback for demonstrating per-frame processing when no "
+                 "camera is available. The measured frame rate is drawn on "
+                 "each frame.", bg=BG, fg=MUTE, font=("Segoe UI", 9),
+                 wraplength=1100).pack(pady=4)
 
     # -------------------------------------------------------- file loading ---
 
@@ -208,8 +310,7 @@ class PipelineApp:
             self._run()
 
     def pick_folder(self):
-        folder = filedialog.askdirectory(
-            title="Select a folder of fingerprint images")
+        folder = filedialog.askdirectory(title="Select a folder of images")
         if not folder:
             return
         extensions = (".bmp", ".png", ".tif", ".tiff", ".jpg", ".jpeg")
@@ -224,8 +325,8 @@ class PipelineApp:
         message = f"Loaded {len(self._batch)} noise-degraded images."
         if skipped:
             message += (f" Skipped {skipped} structurally damaged images "
-                        "(person15 onward), which are outside the scope of "
-                        "noise enhancement.")
+                        "(person15 onward), outside the scope of noise "
+                        "enhancement.")
         self.status.set(message)
         if self._batch:
             self.batch_box.current(0)
@@ -238,13 +339,19 @@ class PipelineApp:
             self._image_path = self._batch[index]
             self._run()
 
-    # ------------------------------------------------------------ running ---
+    # ------------------------------------------------------------- running ---
+
+    def _config(self):
+        return PipelineConfig(calibration=DEFAULT_CONFIG.calibration,
+                              detection=DEFAULT_CONFIG.detection,
+                              tunables=self._tunables)
+
+    def _rerun_if_loaded(self):
+        if self._image_path:
+            self._run()
 
     def _ground_truth(self, path, shape):
-        """Ground truth from the clean twin, if one can be located.
-
-        Returns (mask, ridges, calibrated_clean) or None.
-        """
+        """Ground truth from the clean twin, when one can be located."""
         reference = dataset.find_reference_for(path)
         if reference is None:
             return None
@@ -256,9 +363,10 @@ class PipelineApp:
         clean = calibrate(clean, DEFAULT_CONFIG.calibration)["image"]
         if clean.shape != shape:
             clean = cv2.resize(clean, (shape[1], shape[0]))
-        mask, ridges = groundtruth.for_level(clean, info.get("level", "Simple"))
+        level = info.get("level", "Simple")
+        mask, ridges = groundtruth.for_level(clean, level)
         rotated = groundtruth.rotate(
-            clean, groundtruth.LEVEL_ROTATION.get(info.get("level"), 0.0),
+            clean, groundtruth.LEVEL_ROTATION.get(level, 0.0),
             border_value=255)
         return mask, ridges, rotated
 
@@ -266,64 +374,68 @@ class PipelineApp:
         path = self._image_path
         if not path:
             return
-        self.status.set("Running pipeline...")
+        self.status.set("Running the pipeline...")
+        self.root.update_idletasks()
         try:
-            result = pipeline.run_file(path, DEFAULT_CONFIG, want_stages=True)
+            result = pipeline.run_file(path, self._config(), want_stages=True)
         except Exception as error:
             messagebox.showerror("Failed", str(error))
             self.status.set("Failed.")
             return
 
         self._result = result
-        self._truth = self._ground_truth(path, result["input"].shape)
-        self._scores = None
-        if self._truth is not None:
-            mask, ridges, clean = self._truth
-            self._scores = metrics.evaluate(result, mask, ridges, clean)
+        truth = self._ground_truth(path, result["input"].shape)
+        self._scores = (metrics.evaluate(result, truth[0], truth[1], truth[2])
+                        if truth else None)
 
         info = dataset.parse_image_name(path)
         self.info.config(
-            text=f"{os.path.basename(path)}  |  level: "
-                 f"{info.get('level', 'unknown')}  |  ridge wavelength: "
-                 f"{result['wavelength']:.1f} px", fg=INK)
+            text=f"{os.path.basename(path)}   ·   "
+                 f"{info.get('level', 'unknown')} level", fg=INK)
 
-        self._render_enhance(result)
-        self._render_pipeline(result)
-        self._render_validation(result)
+        self._render_workspace(result)
         self._render_detection(result)
-        self._render_dashboard(result, path)
         self.status.set(f"Done: {os.path.basename(path)}")
 
-    # ---------------------------------------------------------- rendering ---
+    # ----------------------------------------------------------- rendering ---
 
-    def _tile(self, images, labels, size=(230, 230), columns=None):
-        """Lay images out in a labelled grid."""
-        columns = columns or len(images)
+    # OpenCV colours are BGR, so these are the palette values reversed.
+    _BGR_PANEL = (59, 41, 30)          # PANEL  #1E293B
+    _BGR_BG = (42, 23, 15)             # BG     #0F172A
+    _BGR_INK = (240, 232, 226)         # INK    #E2E8F0
+    _BGR_MUTE = (184, 163, 148)        # MUTE   #94A3B8
 
-        def panel(image, text):
-            if image.ndim == 2:
-                block = cv2.cvtColor(cv2.resize(image, size),
-                                     cv2.COLOR_GRAY2BGR)
-            else:
-                block = cv2.resize(image, size)
-            block = cv2.copyMakeBorder(block, 0, 30, 0, 0,
-                                       cv2.BORDER_CONSTANT,
-                                       value=(255, 255, 255))
-            cv2.rectangle(block, (0, size[1]), (size[0], size[1] + 30),
-                          (90, 90, 90), -1)
-            cv2.putText(block, text, (6, size[1] + 20),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1,
+    def _fit(self, image, size):
+        """Resize onto a canvas of the given size, preserving aspect ratio."""
+        target_w, target_h = size
+        height, width = image.shape[:2]
+        scale = min(target_w / width, target_h / height)
+        resized = cv2.resize(image, (max(int(width * scale), 1),
+                                     max(int(height * scale), 1)),
+                             interpolation=cv2.INTER_AREA)
+        if resized.ndim == 2:
+            resized = cv2.cvtColor(resized, cv2.COLOR_GRAY2BGR)
+        canvas = np.full((target_h, target_w, 3), self._BGR_BG,
+                         np.uint8)
+        y = (target_h - resized.shape[0]) // 2
+        x = (target_w - resized.shape[1]) // 2
+        canvas[y:y + resized.shape[0], x:x + resized.shape[1]] = resized
+        return canvas
+
+    def _captioned(self, image, title, caption=None, size=(210, 250)):
+        panel = self._fit(image, size)
+        bar = 34 if caption else 22
+        panel = cv2.copyMakeBorder(panel, 0, bar, 0, 0, cv2.BORDER_CONSTANT,
+                                   value=self._BGR_PANEL)
+        cv2.putText(panel, title, (6, size[1] + 14),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.42, self._BGR_INK, 1,
+                    cv2.LINE_AA)
+        if caption:
+            cv2.putText(panel, caption[:44], (6, size[1] + 28),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.32, self._BGR_MUTE, 1,
                         cv2.LINE_AA)
-            return block
-
-        panels = [panel(image, text) for image, text in zip(images, labels)]
-        rows = [np.hstack(panels[i:i + columns])
-                for i in range(0, len(panels), columns)]
-        width = max(row.shape[1] for row in rows)
-        rows = [cv2.copyMakeBorder(row, 0, 0, 0, width - row.shape[1],
-                                   cv2.BORDER_CONSTANT, value=(255, 255, 255))
-                for row in rows]
-        return np.vstack(rows)
+        return cv2.copyMakeBorder(panel, 2, 2, 2, 2, cv2.BORDER_CONSTANT,
+                                  value=self._BGR_BG)
 
     def _show(self, label, image, size):
         try:
@@ -336,225 +448,231 @@ class PipelineApp:
         except Exception:
             label.configure(text="[preview unavailable]", fg=MUTE)
 
-    def _render_enhance(self, result):
-        tile = self._tile(
-            [result["input"], result["enhanced"], result["binary"]],
-            ["Input", "Enhanced (greyscale)", "Binary ridge map"])
-        self._show(self.enhance_view, tile, (1080, 460))
-        self.enhance_note.config(
-            text="Ridge structure is restored by Gabor filtering tuned to the "
-                 "local ridge orientation and the local ridge frequency, "
-                 "applied only inside the recoverable region.")
+    def _render_workspace(self, result):
+        pair = np.hstack([
+            self._captioned(result["input"], "INPUT",
+                            "the image as captured", (400, 470)),
+            self._captioned(result["enhanced"], "ENHANCED RESULT",
+                            "dark ridges on a white background", (400, 470))])
+        self._show(self.before_after, pair, (980, 540))
 
-    def _render_pipeline(self, result):
-        stages = result["stages"]
-        self._show(self.pipeline_view,
-                   self._tile(list(stages.values()), list(stages.keys()),
-                              size=(175, 175), columns=6), (1100, 420))
+        panels = [self._captioned(image, title, caption)
+                  for title, image, caption in result["stages"]]
+        self._show(self.process_view, np.hstack(panels), (1000, 300))
+        self._render_readings(result)
 
-    def _render_validation(self, result):
-        overlay, agreement = pipeline.validation_overlay(result)
-        tile = self._tile([result["input"], result["binary"], overlay],
-                          ["Input", "Enhanced", "Ridge validation overlay"])
-        self._show(self.validation_view, tile, (1010, 440))
-
-        if self._scores:
-            text = (f"Against the clean reference twin - ridge precision "
-                    f"{100 * self._scores['ridge_precision']:.0f}% (enhanced "
-                    f"ridges that are genuine), recall "
-                    f"{100 * self._scores['ridge_recall']:.0f}% (genuine "
-                    f"ridges recovered), segmentation IoU "
-                    f"{self._scores['segmentation_iou']:.2f}.")
-            good = self._scores["ridge_f1"] >= 0.85
-        else:
-            text = (f"Ridge agreement with the input: {agreement:.0f}% of "
-                    f"enhanced ridges follow a ridge visible in the image. "
-                    f"No clean reference twin was found for this file.")
-            good = agreement >= 70
-        self.validation_note.config(text=text, fg=(GOOD if good else WARN))
-
-    def _render_detection(self, result):
-        self._foreground = detection.detect_foreground(result["mask"])
-        objects = detection.detect_ridge_structures(result["binary"],
-                                                    DEFAULT_CONFIG.detection)
-        self._objects = objects
-        canvas = detection.draw_detections(result["enhanced"],
-                                           self._foreground, objects)
-        self._show(self.detection_view,
-                   self._tile([result["input"], canvas],
-                              ["Input", "Detected region, bbox and ridges"]),
-                   (940, 470))
-
-        pixel_mm = result["calibration"]["pixel_size_mm"]
-        summary = detection.summarise_objects(objects, pixel_mm)
-        x, y, width, height = self._foreground["bbox"]
-        self.detection_note.config(
-            text=f"Print contour in green, bounding box in blue at "
-                 f"({x}, {y}) size {width} x {height} px. "
-                 f"{summary['count']} ridge structures detected, mean area "
-                 f"{summary['mean_area_mm2']:.3f} mm2, mean perimeter "
-                 f"{summary['mean_perimeter_mm']:.2f} mm.")
-
-    def _render_dashboard(self, result, path):
-        for widget in self.dashboard.winfo_children():
+    def _render_readings(self, result):
+        for widget in self.readings.winfo_children():
             widget.destroy()
 
-        info = dataset.parse_image_name(path)
         stats = result["region_stats"]
-        calibration = result["calibration"]
-        pixel_mm = calibration["pixel_size_mm"]
-        bbox = self._foreground["bbox"] if self._foreground else (0, 0, 0, 0)
-
+        pixel_mm = result["calibration"]["pixel_size_mm"]
         groups = [
-            ("Input", [
-                ("Image", os.path.basename(path)),
-                ("Noise level", info.get("level", "unknown")),
-                ("Estimated noise sigma",
-                 f"{result['noise_sigma']:.1f} grey levels"),
-                ("Impulse pixels repaired", f"{result['impulse_pct']:.2f}%"),
-            ]),
-            ("Calibration", [
-                ("Common grid",
-                 f"{calibration['image'].shape[1]} x "
-                 f"{calibration['image'].shape[0]} px"),
-                ("Scale factor", f"{calibration['scale']:.3f}"),
-                ("Pixel size", f"{pixel_mm:.4f} mm"),
-            ]),
             ("Ridge structure", [
-                ("Ridge wavelength",
-                 f"{result['wavelength']:.2f} px "
-                 f"({result['wavelength'] * pixel_mm:.3f} mm)"),
-                ("Frequency measured directly",
-                 f"{result['frequency_valid_pct']:.0f}% of blocks"),
+                ("Ridge spacing",
+                 f"{result['wavelength']:.1f} px "
+                 f"({result['wavelength'] * pixel_mm:.2f} mm)", INK),
+                ("Measured directly",
+                 f"{result['frequency_valid_pct']:.0f}% of blocks", INK),
             ]),
-            ("Region mask", [
-                ("Print coverage",
-                 f"{stats['print_coverage_pct']:.1f}% of the frame"),
-                ("Well-defined regions",
-                 f"{stats['well_defined_pct']:.1f}% of the print"),
-                ("Recoverable regions",
-                 f"{stats['recoverable_pct']:.1f}% of the print"),
-                ("Quality verdict",
-                 ("ACCEPTED" if stats["accepted"] else
-                  f"REJECTED (below {stats['rejection_threshold']:.0f}%)")),
+            ("Image quality", [
+                ("Noise level",
+                 f"sigma {result['noise_sigma']:.1f}", INK),
+                ("Impulse repaired",
+                 f"{result['impulse_pct']:.1f}% of pixels", INK),
             ]),
-            ("Object detection", [
-                ("Bounding box (x, y, w, h)",
-                 f"{bbox[0]}, {bbox[1]}, {bbox[2]}, {bbox[3]}"),
-                ("Region area",
-                 f"{self._foreground['area_px']:.0f} px "
-                 f"({self._foreground['area_px'] * pixel_mm ** 2:.1f} mm2)"),
-                ("Ridge structures", f"{len(getattr(self, '_objects', []))}"),
+            ("Print region", [
+                ("Coverage",
+                 f"{stats['print_coverage_pct']:.0f}% of frame", INK),
+                ("Well-defined",
+                 f"{stats['well_defined_pct']:.0f}% of print", GOOD),
+                ("Recoverable",
+                 f"{stats['recoverable_pct']:.0f}% of print", WARN),
+                ("Unrecoverable",
+                 f"{stats.get('unrecoverable_pct', 0):.0f}% of print", MUTE),
+                ("Verdict",
+                 "ACCEPTED" if stats["accepted"] else "REJECTED",
+                 GOOD if stats["accepted"] else BAD),
             ]),
         ]
         if self._scores:
-            groups.append(("Measured against the clean twin", [
-                ("Segmentation IoU",
-                 f"{self._scores['segmentation_iou']:.3f}"),
-                ("Ridge precision", f"{self._scores['ridge_precision']:.3f}"),
-                ("Ridge recall", f"{self._scores['ridge_recall']:.3f}"),
-                ("Ridge F1", f"{self._scores['ridge_f1']:.3f}"),
-                ("PSNR / SSIM",
-                 f"{self._scores.get('psnr', float('nan')):.2f} dB / "
-                 f"{self._scores.get('ssim', float('nan')):.3f}"),
+            groups.append(("Checked against the clean twin", [
+                ("Ridges that are genuine",
+                 f"{100 * self._scores['ridge_precision']:.0f}%", GOOD),
+                ("Genuine ridges found",
+                 f"{100 * self._scores['ridge_recall']:.0f}%", GOOD),
+                ("Outline agreement",
+                 f"{self._scores['segmentation_iou']:.2f} IoU", INK),
             ]))
 
-        canvas = tk.Frame(self.dashboard, bg=PANEL)
-        canvas.pack(fill="both", expand=True, padx=6, pady=6)
-        for column, (title, rows) in enumerate(groups):
-            box = tk.Frame(canvas, bg=PANEL2)
-            box.grid(row=column // 3, column=column % 3, sticky="nsew",
-                     padx=6, pady=6)
-            tk.Label(box, text=title, bg=PANEL2, fg=ACCENT,
-                     font=("Segoe UI Semibold", 11)).pack(anchor="w", padx=10,
-                                                          pady=(8, 4))
-            for key, value in rows:
-                line = tk.Frame(box, bg=PANEL2)
+        for title, rows in groups:
+            tk.Label(self.readings, text=title, bg=PANEL, fg=ACCENT,
+                     font=("Segoe UI Semibold", 9)).pack(anchor="w", padx=10,
+                                                         pady=(8, 2))
+            for entry in rows:
+                label, value = entry[0], entry[1]
+                colour = entry[2] if len(entry) > 2 else INK
+                line = tk.Frame(self.readings, bg=PANEL)
                 line.pack(fill="x", padx=10, pady=1)
-                tk.Label(line, text=key, bg=PANEL2, fg=MUTE, width=24,
-                         anchor="w", font=("Segoe UI", 9)).pack(side="left")
-                tk.Label(line, text=str(value), bg=PANEL2, fg=INK, anchor="w",
-                         font=("Consolas", 10)).pack(side="left")
-        for column in range(3):
-            canvas.grid_columnconfigure(column, weight=1)
+                tk.Label(line, text=label, bg=PANEL, fg=MUTE, anchor="w",
+                         font=("Segoe UI", 8), width=17).pack(side="left")
+                tk.Label(line, text=value, bg=PANEL, fg=colour, anchor="w",
+                         font=("Consolas", 9)).pack(side="left")
 
-    # ------------------------------------------------------------- export ---
+    def _render_detection(self, result):
+        self._foreground = detection.detect_foreground(result["mask"])
+        self._objects = detection.detect_ridge_structures(
+            result["binary"], DEFAULT_CONFIG.detection)
+        canvas = detection.draw_detections(result["enhanced"],
+                                           self._foreground, self._objects)
+        pair = np.hstack([
+            self._captioned(result["input"], "INPUT", None, (380, 460)),
+            self._captioned(canvas, "DETECTED REGION AND RIDGES", None,
+                            (380, 460))])
+        self._show(self.detection_view, pair, (960, 520))
+
+        pixel_mm = result["calibration"]["pixel_size_mm"]
+        summary = detection.summarise_objects(self._objects, pixel_mm)
+        x, y, width, height = self._foreground["bbox"]
+        self.detection_note.config(
+            text=f"Print contour in green, bounding box in blue at "
+                 f"({x}, {y}), size {width} x {height} px "
+                 f"({width * pixel_mm:.1f} x {height * pixel_mm:.1f} mm). "
+                 f"{summary['count']} ridge structures detected, mean area "
+                 f"{summary['mean_area_mm2']:.3f} mm2.")
+
+    # -------------------------------------------------------------- output ---
+
+    def save_results(self):
+        """Write the enhanced images beside whatever else the run produced."""
+        if self._result is None:
+            messagebox.showwarning("Nothing to save", "Load an image first.")
+            return
+        name = os.path.splitext(os.path.basename(self._image_path))[0]
+        os.makedirs(self.out_dir, exist_ok=True)
+        written = []
+        for suffix, image in (("_enhanced.png", self._result["enhanced"]),
+                              ("_binary.png", self._result["binary"]),
+                              ("_regions.png",
+                               pipeline.region_overlay(self._result))):
+            path = os.path.join(self.out_dir, name + suffix)
+            cv2.imwrite(path, image)
+            written.append(os.path.basename(path))
+        self.status.set(f"Saved {', '.join(written)} to {self.out_dir}")
+        messagebox.showinfo("Saved",
+                            "Written to:\n" + self.out_dir + "\n\n"
+                            + "\n".join(written))
+
+    def open_output_folder(self):
+        os.makedirs(self.out_dir, exist_ok=True)
+        try:
+            os.startfile(self.out_dir)              # Windows
+        except AttributeError:
+            import subprocess
+            import sys
+            subprocess.Popen(["open" if sys.platform == "darwin"
+                              else "xdg-open", self.out_dir])
+
+    def reset_settings(self):
+        self._tunables = DEFAULT_CONFIG.tunables
+        for attribute, (variable, readout, spec) in self._sliders.items():
+            value = getattr(self._tunables, attribute)
+            variable.set(float(spec[2] if value is None else value))
+            readout.config(text="auto" if value is None else f"{value:g}")
+        self.status.set("Settings reset to the documented defaults.")
+        self._rerun_if_loaded()
 
     def export_pdf(self):
         if self._result is None:
-            messagebox.showwarning("Nothing to export",
-                                   "Enhance an image first.")
+            messagebox.showwarning("Nothing to export", "Load an image first.")
             return
         name = os.path.splitext(os.path.basename(self._image_path))[0]
         path = filedialog.asksaveasfilename(
             title="Export PDF report", defaultextension=".pdf",
-            initialfile=f"{name}_report.pdf",
+            initialdir=self.out_dir, initialfile=f"{name}_report.pdf",
             filetypes=[("PDF", "*.pdf")])
         if not path:
             return
         try:
             overlay, agreement = pipeline.validation_overlay(self._result)
-            pdf_report.export_single(self._result, name, path, overlay,
-                                     agreement, self._scores)
+            report.export_single(self._result, name, path, overlay, agreement,
+                                 self._scores)
         except Exception as error:
             messagebox.showerror("Export failed", str(error))
             return
         self.status.set(f"Report written: {path}")
 
-    # -------------------------------------------------------------- video ---
+    # --------------------------------------------------------------- video ---
 
-    def pick_video(self):
+    def pick_video_file(self):
         path = filedialog.askopenfilename(
             title="Select a video",
             filetypes=[("Video", "*.mp4 *.avi *.mov"), ("All", "*.*")])
         if path:
             self.video_src.set(path)
-            return
-        folder = filedialog.askdirectory(title="Select image folder for video")
+
+    def pick_video_folder(self):
+        folder = filedialog.askdirectory(
+            title="Select an image folder (fallback demo)")
         if folder:
-            self.video_src.set("demo:" + os.path.join(folder, "*.*"))
+            self.video_src.set("folder:" + folder)
 
     def start_video(self):
         source = self.video_src.get().strip()
         if not source:
             messagebox.showwarning("No source",
-                                   "Select a video or a folder.")
+                                   "Enter a camera index, a video file, "
+                                   "or choose an image folder.")
             return
+        self._video_stop = False
         self.video_btn.config(state="disabled")
-        self.status.set("Processing video...")
+        self.video_stop_btn.config(state="normal")
+        self.status.set("Processing the video stream...")
         threading.Thread(target=self._video_worker, args=(source,),
                          daemon=True).start()
 
+    def stop_video(self):
+        self._video_stop = True
+        self.status.set("Stopping...")
+
     def _video_worker(self, source):
         try:
-            from video import video_processing
-            if source.startswith("demo:"):
-                source = video_processing.build_demo_video(
-                    source[len("demo:"):],
+            from . import video as video_module
+            if source.startswith("folder:"):
+                source = video_module.build_demo_video(
+                    os.path.join(source[len("folder:"):], "*.*"),
                     os.path.join(self.out_dir, "video_in.mp4"))
             out_path = os.path.join(self.out_dir, "video_annotated.mp4")
-            last = {"frame": None}
-            summary = video_processing.process_stream(
-                source, out_path=out_path, show=False, max_frames=60,
-                on_frame=lambda r: last.__setitem__("frame", r.annotated))
-            self.events.put(("video", (summary, last["frame"], out_path)))
+            summary = video_module.process_stream(
+                source, out_path=out_path, show=False, max_frames=600,
+                cfg=self._config(), fast=self.video_fast.get(),
+                stop=lambda: self._video_stop,
+                on_frame=lambda frame: self.events.put(("frame", frame)))
+            self.events.put(("video", summary))
         except Exception as error:
             self.events.put(("error", str(error)))
 
     def _drain(self):
+        latest = None
         while not self.events.empty():
             kind, payload = self.events.get()
             if kind == "error":
                 self.video_btn.config(state="normal")
-                messagebox.showerror("Failed", payload)
+                self.video_stop_btn.config(state="disabled")
+                messagebox.showerror("Video failed", payload)
+            elif kind == "frame":
+                latest = payload
             elif kind == "video":
-                summary, frame, out_path = payload
                 self.video_btn.config(state="normal")
+                self.video_stop_btn.config(state="disabled")
                 self.status.set(
-                    f"Video done: {summary['frames']} frames. {out_path}")
-                if frame is not None:
-                    self._show(self.video_view, frame, (820, 560))
-        self.root.after(120, self._drain)
+                    f"Video finished: {payload['frames']} frames from "
+                    f"{payload['source']} at {payload['mean_fps']:.1f} fps "
+                    f"({payload['mode']} mode). Written to "
+                    f"{payload['output']}")
+        if latest is not None:
+            self._show(self.video_view, latest.annotated, (1000, 560))
+        self.root.after(80, self._drain)
 
 
 def main():

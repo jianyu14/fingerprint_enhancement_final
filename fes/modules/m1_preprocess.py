@@ -210,8 +210,11 @@ def _fill_padding(image, padding, valid):
     return work
 
 
-def run(image, cfg=None):
+def run(image, denoise_strength=None):
     """Full preprocessing.
+
+    ``denoise_strength`` overrides the automatic non-local means strength;
+    None estimates it from the measured noise, which is the default.
 
     Returns a dictionary, so that the later stages can use the validity
     information this stage recovers and not just the cleaned pixels:
@@ -223,8 +226,6 @@ def run(image, cfg=None):
         noise_sigma  estimated noise standard deviation
         impulse_pct  percentage of pixels repaired by the switching median
     """
-    del cfg                            # this stage adapts to the image itself
-
     padding = padding_mask(image)
     valid = np.where(padding > 0, 0, 255).astype(np.uint8)
 
@@ -233,7 +234,8 @@ def run(image, cfg=None):
     work = _fill_padding(image, padding, valid)
     work = switching_median(work, padding)
     sigma = estimate_noise_sigma(work, valid)
-    work = nlm_denoise(work, sigma)
+    work = nlm_denoise(work, sigma if denoise_strength is None
+                       else denoise_strength)
     work = contrast_stretch(work, valid)
 
     return {
@@ -246,9 +248,8 @@ def run(image, cfg=None):
     }
 
 
-def stages(image, cfg=None):
+def stages(image):
     """Intermediate results, for the pipeline-stages view in the interface."""
-    del cfg
     padding = padding_mask(image)
     valid = np.where(padding > 0, 0, 255).astype(np.uint8)
     switched = switching_median(_fill_padding(image, padding, valid), padding)
