@@ -580,19 +580,42 @@ class PipelineApp:
             ]),
         ]
         if self._scores:
-            groups.append(("Checked against the clean twin", [
+            # PSNR and SSIM belong here too. They were being computed and then
+            # thrown away, which left the interface silently short of the two
+            # measures the report quotes most often.
+            psnr = self._scores.get("psnr", float("nan"))
+            ssim = self._scores.get("ssim", float("nan"))
+            groups.append(("Measured against the clean twin", [
                 ("Ridges that are genuine",
                  f"{100 * self._scores['ridge_precision']:.0f}%", GOOD),
                 ("Genuine ridges found",
                  f"{100 * self._scores['ridge_recall']:.0f}%", GOOD),
+                ("Ridge F1", f"{self._scores['ridge_f1']:.3f}", INK),
                 ("Outline agreement",
-                 f"{self._scores['segmentation_iou']:.2f} IoU", INK),
+                 f"{self._scores['segmentation_iou']:.3f} IoU", INK),
+                ("PSNR", f"{psnr:.2f} dB", INK),
+                ("SSIM", f"{ssim:.3f}", INK),
+            ]))
+        else:
+            # Saying nothing at all reads as a fault in the system; say why
+            # the scores are missing and what would make them appear.
+            groups.append(("Measured against the clean twin", [
+                ("Not available", "no twin found", MUTE),
             ]))
 
         for title, rows in groups:
             tk.Label(self.readings, text=title, bg=PANEL, fg=ACCENT,
                      font=("Segoe UI Semibold", 9)).pack(anchor="w", padx=10,
                                                          pady=(8, 2))
+            if title.startswith("Measured") and not self._scores:
+                tk.Label(self.readings,
+                         text="These need the clean original of this print. "
+                              "Open an image from the dataset's Altered "
+                              "folder and the twin in Real/ is found "
+                              "automatically.",
+                         bg=PANEL, fg=MUTE, font=("Segoe UI", 8),
+                         wraplength=240, justify="left").pack(
+                             anchor="w", padx=10, pady=(0, 4))
             for entry in rows:
                 label, value = entry[0], entry[1]
                 colour = entry[2] if len(entry) > 2 else INK
