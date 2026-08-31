@@ -183,6 +183,39 @@ def _clean_mask(mask, block, valid=None):
 
 # ---------------------------------------------------- three-region mask ---
 
+# An unrecoverable patch smaller than this many pixels is treated as a local
+# blemish - a pore, a short crease, a speck - rather than a genuinely lost
+# area. Roughly two blocks' worth.
+MIN_UNRECOVERABLE_AREA = 512
+
+
+def _to_pixels(block_field, shape):
+    """Interpolate a block-level field up to pixel resolution."""
+    return cv2.resize(block_field.astype(np.float32), (shape[1], shape[0]),
+                      interpolation=cv2.INTER_LINEAR)
+
+
+def _close_small_gaps(pixel_map, inside):
+    """Reinstate small unrecoverable islands surrounded by usable print.
+
+    A scar or crease a few pixels across knocks the local x-signature
+    amplitude down, but the ridges either side of it still constrain the
+    orientation and frequency, so the Gabor filter can carry the ridge
+    through - that is precisely what the frequency interpolation of stage 3
+    exists for. Punching a hole there instead loses genuine structure and
+    leaves the speckled gaps that made the output look damaged. Only
+    contiguous unrecoverable areas large enough to be real are kept.
+    """
+    lost = ((pixel_map == UNRECOVERABLE) & inside).astype(np.uint8)
+    if not lost.any():
+        return pixel_map
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(lost, 8)
+    reinstate = np.zeros(count, bool)
+    for i in range(1, count):
+        reinstate[i] = stats[i, cv2.CC_STAT_AREA] < MIN_UNRECOVERABLE_AREA
+    reinstate[0] = False
+    return np.where(reinstate[labels], RECOVERABLE, pixel_map).astype(np.uint8)
+
 def region_mask(mask, amplitude_blocks, coherence_blocks, frequency_valid,
                 block=16, shape=None):
     """Classify every block into one of the three regions of section 2.6.
@@ -205,33 +238,54 @@ def region_mask(mask, amplitude_blocks, coherence_blocks, frequency_valid,
     blocks_y, blocks_x = amplitude_blocks.shape
     inside = _block_mean(mask, blocks_y, blocks_x) > 127
 
+    # Block-level classification, kept for the dashboard statistics.
     well_defined = (inside
                     & (amplitude_blocks >= WELL_DEFINED_AMPLITUDE)
                     & (coherence_blocks >= WELL_DEFINED_COHERENCE)
                     & frequency_valid)
     # A block can lie inside the print and still be beyond recovery, which is
-    # the distinction the paper draws. Those blocks are excluded from
-    # filtering rather than being given ridges on no evidence.
+    # the distinction the paper draws. Those areas are excluded from filtering
+    # rather than being given ridges on no evidence.
     hopeless = inside & (amplitude_blocks < UNRECOVERABLE_AMPLITUDE)
 
     block_map = np.where(inside, RECOVERABLE, UNRECOVERABLE).astype(np.uint8)
     block_map[well_defined] = WELL_DEFINED
     block_map[hopeless] = UNRECOVERABLE
 
-    pixel_map = cv2.resize(block_map, (shape[1], shape[0]),
-                           interpolation=cv2.INTER_NEAREST)
-    # The mask boundary is smooth, the block grid is not; outside the mask the
-    # classification is unrecoverable regardless of what the block said.
-    pixel_map = np.where(mask > 0, pixel_map, UNRECOVERABLE).astype(np.uint8)
+    # The pixel-level map is NOT a nearest-neighbour enlargement of the block
+    # map. Enlarging a block decision that way stamps every boundary out in
+    # 16 px squares, which is why the enhanced print previously had a
+    # staircase edge and square holes even though the segmentation mask
+    # itself was smooth. Instead the underlying features are interpolated to
+    # pixel resolution first and the thresholds are applied there, so the
+    # class boundary follows the ridge evidence as a smooth curve.
+    amplitude_px = _to_pixels(amplitude_blocks, shape)
+    coherence_px = _to_pixels(coherence_blocks, shape)
+    frequency_px = _to_pixels(frequency_valid.astype(np.float32), shape) > 0.5
 
-    inside_count = max(int(inside.sum()), 1)
-    well_defined_pct = 100.0 * float(well_defined.sum()) / inside_count
-    recoverable_pct = 100.0 * float((block_map == RECOVERABLE).sum()) \
+    inside_px = mask > 0
+    pixel_map = np.where(inside_px, RECOVERABLE, UNRECOVERABLE).astype(np.uint8)
+    pixel_map[inside_px
+              & (amplitude_px >= WELL_DEFINED_AMPLITUDE)
+              & (coherence_px >= WELL_DEFINED_COHERENCE)
+              & frequency_px] = WELL_DEFINED
+    pixel_map[inside_px & (amplitude_px < UNRECOVERABLE_AMPLITUDE)] = \
+        UNRECOVERABLE
+
+    pixel_map = _close_small_gaps(pixel_map, inside_px)
+
+    # Statistics are taken from the pixel map, so the figures reported on the
+    # dashboard describe the classification that was actually applied.
+    inside_count = max(int(inside_px.sum()), 1)
+    well_defined_pct = 100.0 * float((pixel_map == WELL_DEFINED).sum()) \
+        / inside_count
+    recoverable_pct = 100.0 * float((pixel_map == RECOVERABLE).sum()) \
         / inside_count
     statistics = {
         "well_defined_pct": well_defined_pct,
         "recoverable_pct": recoverable_pct,
-        "unrecoverable_pct": 100.0 * float(hopeless.sum()) / inside_count,
+        "unrecoverable_pct": 100.0 * float(
+            ((pixel_map == UNRECOVERABLE) & inside_px).sum()) / inside_count,
         "print_coverage_pct": 100.0 * float(mask.mean()) / 255.0,
         # Section 2.6: an image is rejected when too little of it can be
         # recovered. Both usable classes count towards that percentage.

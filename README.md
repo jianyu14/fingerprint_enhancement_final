@@ -102,10 +102,10 @@ Measured over 120 images, 40 randomly sampled from each noise level
 | Segmentation IoU | 0.901 | 0.914 | 0.896 |
 | Background leaked into the mask | 3.7% | 3.1% | 6.6% |
 | Print area cut out of the mask | 6.8% | 5.9% | 4.7% |
-| Ridge precision (enhanced ridges that are genuine) | 0.880 | 0.899 | 0.853 |
-| Ridge recall (genuine ridges recovered) | 0.935 | 0.936 | 0.898 |
-| Ridge F1 | 0.905 | 0.915 | 0.869 |
-| PSNR / SSIM against the clean twin | 13.6 / 0.647 | 14.0 / 0.682 | 12.4 / 0.604 |
+| Ridge precision (enhanced ridges that are genuine) | 0.871 | 0.891 | 0.841 |
+| Ridge recall (genuine ridges recovered) | 0.952 | 0.954 | 0.922 |
+| Ridge F1 | 0.908 | 0.919 | 0.875 |
+| PSNR / SSIM against the clean twin | 13.8 / 0.661 | 14.2 / 0.698 | 12.7 / 0.622 |
 
 `fes/outputs/table_previous_vs_current.csv` compares these against the earlier
 version of this pipeline on an identical sample. The largest gains are on the
@@ -149,17 +149,24 @@ when it skips them.
 
 ## Limitations
 
-- Roughly 5 to 7 per cent of the print area is cut out of the mask at the
-  faint periphery, where ridge evidence genuinely fades. Enlarging the mask to
-  recover it was tested and admitted more background than it recovered print.
+- The enhanced print does not always reproduce the exact outline of the
+  original. A median of 4.4 per cent of the print area is cut out of the mask
+  at the faint periphery, where ridge evidence genuinely fades; 17 of the 120
+  evaluated images lose more than 10 per cent, and the worst loses 38 per
+  cent. Enlarging the mask to recover that area was tested by sweeping the
+  boundary-growth parameter and admitted more background than it recovered
+  print, so the conservative setting was kept. This is the main remaining
+  weakness of the system.
 - Ridge coverage runs 16 to 19 per cent above ground truth, so the enhanced
   ridges are slightly thicker than the true ones. This is inherent to Gabor
   reconstruction at a fixed envelope width and does not merge separate ridges,
   which the coverage measure would show as a much larger error.
-- On the Hard level, blocks where impulse noise has destroyed the local ridge
-  signal are classified unrecoverable and left blank rather than filled in.
-  This is deliberate: there is no evidence there to restore, and inventing
-  ridges would be worse than declaring the gap.
+- Areas where the ridge signal has been destroyed are classified
+  unrecoverable and left blank rather than filled in. This is deliberate:
+  there is no evidence there to restore, and inventing ridges would be worse
+  than declaring the gap. Only contiguous areas large enough to be real are
+  blanked - a scar or crease a few pixels across is carried through by the
+  interpolated orientation and frequency instead of being punched out.
 - Scars and creases in the original capture remain visible as disturbances in
   the ridge flow. They are genuine features of the print, not noise.
 
