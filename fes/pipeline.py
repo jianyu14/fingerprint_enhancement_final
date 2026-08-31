@@ -129,22 +129,25 @@ def run(image, cfg=None, want_stages=False):
         # The stages are the steps BETWEEN the input and the result, in order.
         # The input and the enhanced output are shown separately and at a
         # larger size, so repeating them here would only take up room.
+        # The captions are kept short enough to fit under a process-strip
+        # panel without being cut, while still carrying that stage's
+        # measurement rather than a description of it.
         result["stages"] = [
             ("1. Denoised", denoised,
-             f"noise sigma {pre['noise_sigma']:.1f}, "
-             f"{pre['impulse_pct']:.1f}% impulse repaired"),
+             f"noise {pre['noise_sigma']:.0f}, "
+             f"{pre['impulse_pct']:.0f}% impulse"),
             ("2. Orientation field", m2.visualise(field["orientation"]),
-             f"{block} px blocks, "
-             f"mean coherence {field['coherence_blocks'].mean():.2f}"),
+             f"{block} px blocks, coh "
+             f"{field['coherence_blocks'].mean():.2f}"),
             ("3. Ridge frequency", m3.visualise(freq["wavelength_blocks"],
                                                 image.shape),
-             f"{freq['median_wavelength']:.1f} px spacing, "
+             f"{freq['median_wavelength']:.1f} px, "
              f"{100 * freq['valid'].mean():.0f}% measured"),
             ("4. Region mask", m4.region_overlay(region_pixels),
-             f"{region_stats['well_defined_pct']:.0f}% well-defined, "
-             f"{region_stats['recoverable_pct']:.0f}% recoverable"),
+             f"{region_stats['well_defined_pct']:.0f}% good, "
+             f"{region_stats['recoverable_pct']:.0f}% recover"),
             ("5. Binary ridges", binary,
-             f"{region_stats['print_coverage_pct']:.0f}% of frame is print"),
+             f"print = {region_stats['print_coverage_pct']:.0f}% of frame"),
         ]
     return result
 

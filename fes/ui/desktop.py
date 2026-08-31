@@ -73,6 +73,9 @@ class PipelineApp:
         self._tunables = DEFAULT_CONFIG.tunables
         self._sliders = {}
         self._video_stop = False
+        self._rerun_job = None
+        self._busy = False
+        self._pending = False
 
         self._style()
         self._build()
@@ -144,59 +147,17 @@ class PipelineApp:
         tab = tk.Frame(self.tabs, bg=BG)
         self.tabs.add(tab, text="Workspace")
 
+        # The settings sit at the top and stay put. Putting them underneath
+        # the images meant adjusting one, scrolling up to see the effect, and
+        # scrolling back down for the next adjustment.
+        self._build_settings(tab)
+
         body = tk.Frame(tab, bg=BG)
         body.pack(fill="both", expand=True)
-        left = tk.Frame(body, bg=BG)
-        left.pack(side="left", fill="both", expand=True)
-        right = tk.Frame(body, bg=PANEL, width=290)
+
+        right = tk.Frame(body, bg=PANEL, width=270)
         right.pack(side="right", fill="y", padx=(8, 0))
         right.pack_propagate(False)
-
-        # Input beside the result.
-        top = tk.Frame(left, bg=BG)
-        top.pack(fill="both", expand=True, pady=(0, 6))
-        self.before_after = tk.Label(top, bg=BG)
-        self.before_after.pack(fill="both", expand=True)
-
-        # The complete process, in order.
-        strip = tk.Frame(left, bg=PANEL)
-        strip.pack(fill="x", pady=(0, 6))
-        tk.Label(strip, text="THE COMPLETE PROCESS", bg=PANEL, fg=ACCENT,
-                 font=("Segoe UI Semibold", 8)).pack(anchor="w", padx=10,
-                                                     pady=(6, 0))
-        self.process_view = tk.Label(strip, bg=PANEL)
-        self.process_view.pack(fill="x", padx=8, pady=6)
-
-        # Controls.
-        controls = tk.Frame(left, bg=PANEL)
-        controls.pack(fill="x")
-        head = tk.Frame(controls, bg=PANEL)
-        head.pack(fill="x", padx=10, pady=(6, 0))
-        tk.Label(head, text="SETTINGS", bg=PANEL, fg=ACCENT,
-                 font=("Segoe UI Semibold", 8)).pack(side="left")
-        tk.Label(head, text="move a slider to see its effect on the result",
-                 bg=PANEL, fg=MUTE, font=("Segoe UI", 8)).pack(side="left",
-                                                               padx=8)
-        grid = tk.Frame(controls, bg=PANEL)
-        grid.pack(fill="x", padx=10, pady=4)
-        for index, spec in enumerate(TUNABLE_CONTROLS):
-            self._slider(grid, spec, index // 3, index % 3)
-
-        buttons = tk.Frame(controls, bg=PANEL)
-        buttons.pack(fill="x", padx=10, pady=(2, 8))
-        ttk.Button(buttons, text="Save results", style="A.TButton",
-                   command=self.save_results).pack(side="left")
-        ttk.Button(buttons, text="Export PDF", style="G.TButton",
-                   command=self.export_pdf).pack(side="left", padx=6)
-        ttk.Button(buttons, text="Open output folder", style="G.TButton",
-                   command=self.open_output_folder).pack(side="left")
-        ttk.Button(buttons, text="Reset settings", style="G.TButton",
-                   command=self.reset_settings).pack(side="left", padx=6)
-        self.out_label = tk.Label(buttons, text=self.out_dir, bg=PANEL,
-                                  fg=MUTE, font=("Segoe UI", 8))
-        self.out_label.pack(side="left", padx=10)
-
-        # Readings.
         tk.Label(right, text="READINGS", bg=PANEL, fg=ACCENT,
                  font=("Segoe UI Semibold", 9)).pack(anchor="w", padx=12,
                                                      pady=(10, 2))
@@ -204,44 +165,118 @@ class PipelineApp:
         self.readings.pack(fill="both", expand=True, padx=4)
         tk.Label(self.readings, text="Load an image to see the readings.",
                  bg=PANEL, fg=MUTE, font=("Segoe UI", 9),
-                 wraplength=260).pack(padx=10, pady=10)
+                 wraplength=240).pack(padx=10, pady=10)
+
+        # Everything else scrolls, so nothing can end up unreachable on a
+        # short window.
+        canvas = tk.Canvas(body, bg=BG, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(body, orient="vertical",
+                                  command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+
+        inner = tk.Frame(canvas, bg=BG)
+        window = canvas.create_window((0, 0), window=inner, anchor="nw")
+        inner.bind("<Configure>", lambda _e: canvas.configure(
+            scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>",
+                    lambda e: canvas.itemconfigure(window, width=e.width))
+        self._bind_wheel(canvas)
+
+        tk.Label(inner, text="INPUT AND RESULT", bg=BG, fg=ACCENT,
+                 font=("Segoe UI Semibold", 8)).pack(anchor="w", padx=6,
+                                                     pady=(6, 2))
+        self.before_after = tk.Label(inner, bg=BG)
+        self.before_after.pack(anchor="w", padx=4)
+
+        tk.Label(inner, text="THE COMPLETE PROCESS", bg=BG, fg=ACCENT,
+                 font=("Segoe UI Semibold", 8)).pack(anchor="w", padx=6,
+                                                     pady=(10, 2))
+        self.process_view = tk.Label(inner, bg=BG)
+        self.process_view.pack(anchor="w", padx=4, pady=(0, 10))
+
+    def _bind_wheel(self, canvas):
+        """Scroll the canvas with the wheel while the pointer is over it."""
+        def on_wheel(event):
+            step = -1 if getattr(event, "delta", 0) > 0 else 1
+            if getattr(event, "num", None) == 4:
+                step = -1
+            elif getattr(event, "num", None) == 5:
+                step = 1
+            canvas.yview_scroll(step, "units")
+            return "break"
+
+        for widget in (canvas,):
+            widget.bind("<Enter>", lambda _e: (
+                canvas.bind_all("<MouseWheel>", on_wheel),
+                canvas.bind_all("<Button-4>", on_wheel),
+                canvas.bind_all("<Button-5>", on_wheel)))
+            widget.bind("<Leave>", lambda _e: (
+                canvas.unbind_all("<MouseWheel>"),
+                canvas.unbind_all("<Button-4>"),
+                canvas.unbind_all("<Button-5>")))
+
+    def _build_settings(self, parent):
+        controls = tk.Frame(parent, bg=PANEL)
+        controls.pack(fill="x", pady=(0, 6))
+
+        head = tk.Frame(controls, bg=PANEL)
+        head.pack(fill="x", padx=10, pady=(6, 0))
+        tk.Label(head, text="SETTINGS", bg=PANEL, fg=ACCENT,
+                 font=("Segoe UI Semibold", 8)).pack(side="left")
+        tk.Label(head, text="the result updates as you drag", bg=PANEL,
+                 fg=MUTE, font=("Segoe UI", 8)).pack(side="left", padx=8)
+        ttk.Button(head, text="Reset", style="G.TButton",
+                   command=self.reset_settings).pack(side="right")
+        ttk.Button(head, text="Open output folder", style="G.TButton",
+                   command=self.open_output_folder).pack(side="right", padx=6)
+        ttk.Button(head, text="Export PDF", style="G.TButton",
+                   command=self.export_pdf).pack(side="right")
+        ttk.Button(head, text="Save results", style="A.TButton",
+                   command=self.save_results).pack(side="right", padx=6)
+
+        grid = tk.Frame(controls, bg=PANEL)
+        grid.pack(fill="x", padx=10, pady=(2, 6))
+        for index, spec in enumerate(TUNABLE_CONTROLS):
+            self._slider(grid, spec, index // 3, index % 3)
+
+        self.out_label = tk.Label(controls, text="Output: " + self.out_dir,
+                                  bg=PANEL, fg=MUTE, font=("Segoe UI", 8))
+        self.out_label.pack(anchor="w", padx=10, pady=(0, 6))
 
     def _slider(self, parent, spec, row, column):
         attribute, label, low, high, step, is_int = spec
         holder = tk.Frame(parent, bg=PANEL)
-        holder.grid(row=row, column=column, sticky="ew", padx=6, pady=2)
+        holder.grid(row=row, column=column, sticky="ew", padx=6, pady=1)
         parent.grid_columnconfigure(column, weight=1)
 
-        caption = tk.Label(holder, text=label, bg=PANEL, fg=MUTE,
-                           font=("Segoe UI", 8), width=18, anchor="w")
-        caption.pack(side="left")
+        tk.Label(holder, text=label, bg=PANEL, fg=MUTE, font=("Segoe UI", 8),
+                 width=17, anchor="w").pack(side="left")
         value = getattr(self._tunables, attribute)
         variable = tk.DoubleVar(value=float(low if value is None else value))
-        readout = tk.Label(holder, text="auto" if value is None else str(value),
-                           bg=PANEL, fg=INK, font=("Consolas", 8), width=6)
+        readout = tk.Label(holder, text="auto" if value is None else f"{value:g}",
+                           bg=PANEL, fg=INK, font=("Consolas", 8), width=5)
         readout.pack(side="right")
 
-        def changed(_event=None):
-            raw = variable.get()
-            snapped = round(raw / step) * step
-            snapped = max(low, min(high, snapped))
+        def changed(_value=None):
+            snapped = max(low, min(high, round(variable.get() / step) * step))
             if is_int:
                 snapped = int(snapped)
                 if attribute == "gabor_kernel" and snapped % 2 == 0:
-                    snapped += 1        # the kernel must have a centre pixel
-            # Zero denoising means "decide automatically", which is the default.
+                    snapped += 1        # the kernel needs a centre pixel
+            # Zero denoising means "decide from the image", the default.
             stored = None if (attribute == "denoise_strength"
                               and snapped <= 0) else snapped
-            readout.config(text="auto" if stored is None
-                           else (f"{stored:g}"))
-            self._tunables = self._tunables.replace(**{attribute: stored})
-            self._rerun_if_loaded()
+            readout.config(text="auto" if stored is None else f"{stored:g}")
+            if getattr(self._tunables, attribute) != stored:
+                self._tunables = self._tunables.replace(**{attribute: stored})
+                self._schedule_rerun()
 
         scale = ttk.Scale(holder, from_=low, to=high, variable=variable,
                           orient="horizontal", style="W.Horizontal.TScale",
-                          command=lambda _v: None)
+                          command=changed)
         scale.pack(side="left", fill="x", expand=True, padx=6)
-        scale.bind("<ButtonRelease-1>", changed)
         self._sliders[attribute] = (variable, readout, spec)
 
     def _tab_detection(self):
@@ -346,9 +381,43 @@ class PipelineApp:
                               detection=DEFAULT_CONFIG.detection,
                               tunables=self._tunables)
 
-    def _rerun_if_loaded(self):
-        if self._image_path:
-            self._run()
+    def _schedule_rerun(self):
+        """Re-run shortly after the last adjustment.
+
+        Dragging a slider fires continuously, and one pass of the pipeline
+        costs about half a second, so each movement is not run directly.
+        The run is deferred until the slider has been still briefly and then
+        performed on a worker thread, which keeps the window responsive while
+        still reflecting the change without the user having to ask for it.
+        """
+        if not self._image_path:
+            return
+        if self._rerun_job is not None:
+            self.root.after_cancel(self._rerun_job)
+        self._rerun_job = self.root.after(180, self._run_async)
+
+    def _run_async(self):
+        self._rerun_job = None
+        if not self._image_path:
+            return
+        if self._busy:
+            self._pending = True            # coalesce into the running pass
+            return
+        self._busy = True
+        self.status.set("Updating...")
+        path, cfg = self._image_path, self._config()
+        threading.Thread(target=self._pipeline_worker, args=(path, cfg),
+                         daemon=True).start()
+
+    def _pipeline_worker(self, path, cfg):
+        try:
+            result = pipeline.run_file(path, cfg, want_stages=True)
+            truth = self._ground_truth(path, result["input"].shape)
+            scores = (metrics.evaluate(result, truth[0], truth[1], truth[2])
+                      if truth else None)
+            self.events.put(("result", (path, result, scores)))
+        except Exception as error:
+            self.events.put(("run_error", str(error)))
 
     def _ground_truth(self, path, shape):
         """Ground truth from the clean twin, when one can be located."""
@@ -375,24 +444,16 @@ class PipelineApp:
         if not path:
             return
         self.status.set("Running the pipeline...")
-        self.root.update_idletasks()
-        try:
-            result = pipeline.run_file(path, self._config(), want_stages=True)
-        except Exception as error:
-            messagebox.showerror("Failed", str(error))
-            self.status.set("Failed.")
-            return
+        self._run_async()
 
+    def _apply_result(self, path, result, scores):
+        """Show a finished run. Called on the main thread from the queue."""
         self._result = result
-        truth = self._ground_truth(path, result["input"].shape)
-        self._scores = (metrics.evaluate(result, truth[0], truth[1], truth[2])
-                        if truth else None)
-
+        self._scores = scores
         info = dataset.parse_image_name(path)
         self.info.config(
             text=f"{os.path.basename(path)}   ·   "
                  f"{info.get('level', 'unknown')} level", fg=INK)
-
         self._render_workspace(result)
         self._render_detection(result)
         self.status.set(f"Done: {os.path.basename(path)}")
@@ -422,7 +483,13 @@ class PipelineApp:
         canvas[y:y + resized.shape[0], x:x + resized.shape[1]] = resized
         return canvas
 
-    def _captioned(self, image, title, caption=None, size=(210, 250)):
+    # One size for the two main images, one for every process step, so the
+    # panels line up and none of them is cropped.
+    _MAIN_PANEL = (290, 330)
+    _STEP_PANEL = (150, 175)
+
+    def _captioned(self, image, title, caption=None, size=None):
+        size = size or self._STEP_PANEL
         panel = self._fit(image, size)
         bar = 34 if caption else 22
         panel = cv2.copyMakeBorder(panel, 0, bar, 0, 0, cv2.BORDER_CONSTANT,
@@ -431,7 +498,12 @@ class PipelineApp:
                     cv2.FONT_HERSHEY_SIMPLEX, 0.42, self._BGR_INK, 1,
                     cv2.LINE_AA)
         if caption:
-            cv2.putText(panel, caption[:44], (6, size[1] + 28),
+            # Truncate by the panel's actual width rather than a fixed count,
+            # so a caption is never cut off mid-word by a narrower panel.
+            limit = max(int((size[0] - 12) / 5.6), 8)
+            text = (caption if len(caption) <= limit
+                    else caption[:limit - 1].rstrip() + "...")
+            cv2.putText(panel, text, (6, size[1] + 28),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.32, self._BGR_MUTE, 1,
                         cv2.LINE_AA)
         return cv2.copyMakeBorder(panel, 2, 2, 2, 2, cv2.BORDER_CONSTANT,
@@ -449,16 +521,20 @@ class PipelineApp:
             label.configure(text="[preview unavailable]", fg=MUTE)
 
     def _render_workspace(self, result):
+        # Every panel is the same size, and each is small enough that the
+        # pair and the whole process strip fit the window together.
         pair = np.hstack([
             self._captioned(result["input"], "INPUT",
-                            "the image as captured", (400, 470)),
+                            "the image as captured", self._MAIN_PANEL),
             self._captioned(result["enhanced"], "ENHANCED RESULT",
-                            "dark ridges on a white background", (400, 470))])
-        self._show(self.before_after, pair, (980, 540))
+                            "dark ridges on a white background",
+                            self._MAIN_PANEL)])
+        self._show(self.before_after, pair, (pair.shape[1], pair.shape[0]))
 
-        panels = [self._captioned(image, title, caption)
+        panels = [self._captioned(image, title, caption, self._STEP_PANEL)
                   for title, image, caption in result["stages"]]
-        self._show(self.process_view, np.hstack(panels), (1000, 300))
+        strip = np.hstack(panels)
+        self._show(self.process_view, strip, (strip.shape[1], strip.shape[0]))
         self._render_readings(result)
 
     def _render_readings(self, result):
@@ -526,10 +602,10 @@ class PipelineApp:
         canvas = detection.draw_detections(result["enhanced"],
                                            self._foreground, self._objects)
         pair = np.hstack([
-            self._captioned(result["input"], "INPUT", None, (380, 460)),
+            self._captioned(result["input"], "INPUT", None, (330, 380)),
             self._captioned(canvas, "DETECTED REGION AND RIDGES", None,
-                            (380, 460))])
-        self._show(self.detection_view, pair, (960, 520))
+                            (330, 380))])
+        self._show(self.detection_view, pair, (pair.shape[1], pair.shape[0]))
 
         pixel_mm = result["calibration"]["pixel_size_mm"]
         summary = detection.summarise_objects(self._objects, pixel_mm)
@@ -580,7 +656,7 @@ class PipelineApp:
             variable.set(float(spec[2] if value is None else value))
             readout.config(text="auto" if value is None else f"{value:g}")
         self.status.set("Settings reset to the documented defaults.")
-        self._rerun_if_loaded()
+        self._schedule_rerun()
 
     def export_pdf(self):
         if self._result is None:
@@ -656,7 +732,17 @@ class PipelineApp:
         latest = None
         while not self.events.empty():
             kind, payload = self.events.get()
-            if kind == "error":
+            if kind == "result":
+                self._busy = False
+                self._apply_result(*payload)
+                if self._pending:
+                    self._pending = False
+                    self._run_async()
+            elif kind == "run_error":
+                self._busy = False
+                self.status.set("Failed: " + payload)
+                messagebox.showerror("Failed", payload)
+            elif kind == "error":
                 self.video_btn.config(state="normal")
                 self.video_stop_btn.config(state="disabled")
                 messagebox.showerror("Video failed", payload)
