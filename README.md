@@ -76,9 +76,26 @@ frequency, region mask, filter.
   rejection rule; and a Gabor bank tuned to BOTH the local orientation and the
   local ridge frequency, applied only where ridge structure can be recovered.
 
-Integration: `fes/pipeline.py` chains the four modules and returns
-every intermediate product that the interface, the report and the evaluation
-use.
+Integration: `fes/pipeline.py` chains the four modules and returns every
+intermediate product that the interface, the report and the evaluation use.
+
+## The two outputs
+
+The system produces two results, and neither is a later stage of the other -
+both are read from the same Gabor filter response:
+
+1. **Enhanced greyscale.** This is the enhancement itself, in the sense of
+   equation 26 of the reference paper: the Gabor-filtered image with
+   unrecoverable areas set to white. It is what the topic means by improving
+   the quality of a degraded image for matching, and it is what the PSNR and
+   SSIM figures below are measured on.
+2. **Binary ridge map.** The sign of the same filter response, cleaned of
+   specks. It is what the topic means by isolating ridge structures for
+   feature analysis: the ridge-agreement scores, the ridge-object detection
+   and the validation overlay are all computed from it.
+
+The interface shows both beside the input, and both are written by
+`Save results` and by `run.py enhance`.
 
 ## Shared core requirements
 

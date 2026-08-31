@@ -129,6 +129,10 @@ def run(image, cfg=None, want_stages=False):
         # The stages are the steps BETWEEN the input and the result, in order.
         # The input and the enhanced output are shown separately and at a
         # larger size, so repeating them here would only take up room.
+        # These are the intermediate STEPS only. The enhanced greyscale and
+        # the binary ridge map are both outputs of the last step rather than
+        # steps themselves - the Gabor response is read twice - so they are
+        # shown together as results and not tacked onto the end of the chain.
         # The captions are kept short enough to fit under a process-strip
         # panel without being cut, while still carrying that stage's
         # measurement rather than a description of it.
@@ -146,8 +150,6 @@ def run(image, cfg=None, want_stages=False):
             ("4. Region mask", m4.region_overlay(region_pixels),
              f"{region_stats['well_defined_pct']:.0f}% good, "
              f"{region_stats['recoverable_pct']:.0f}% recover"),
-            ("5. Binary ridges", binary,
-             f"print = {region_stats['print_coverage_pct']:.0f}% of frame"),
         ]
     return result
 

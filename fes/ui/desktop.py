@@ -184,9 +184,14 @@ class PipelineApp:
                     lambda e: canvas.itemconfigure(window, width=e.width))
         self._bind_wheel(canvas)
 
-        tk.Label(inner, text="INPUT AND RESULT", bg=BG, fg=ACCENT,
+        tk.Label(inner, text="INPUT AND THE TWO OUTPUTS", bg=BG, fg=ACCENT,
                  font=("Segoe UI Semibold", 8)).pack(anchor="w", padx=6,
-                                                     pady=(6, 2))
+                                                     pady=(6, 0))
+        tk.Label(inner, text="The enhanced greyscale is the enhancement "
+                 "itself, for matching. The binary ridge map is derived from "
+                 "it, for isolating ridge structures.", bg=BG, fg=MUTE,
+                 font=("Segoe UI", 8), wraplength=740,
+                 justify="left").pack(anchor="w", padx=6, pady=(0, 3))
         self.before_after = tk.Label(inner, bg=BG)
         self.before_after.pack(anchor="w", padx=4)
 
@@ -485,7 +490,7 @@ class PipelineApp:
 
     # One size for the two main images, one for every process step, so the
     # panels line up and none of them is cropped.
-    _MAIN_PANEL = (290, 330)
+    _MAIN_PANEL = (240, 285)
     _STEP_PANEL = (150, 175)
 
     def _captioned(self, image, title, caption=None, size=None):
@@ -526,8 +531,11 @@ class PipelineApp:
         pair = np.hstack([
             self._captioned(result["input"], "INPUT",
                             "the image as captured", self._MAIN_PANEL),
-            self._captioned(result["enhanced"], "ENHANCED RESULT",
-                            "dark ridges on a white background",
+            self._captioned(result["enhanced"], "1. ENHANCED (GREYSCALE)",
+                            "the enhancement, for matching",
+                            self._MAIN_PANEL),
+            self._captioned(result["binary"], "2. BINARY RIDGE MAP",
+                            "ridges isolated, for features",
                             self._MAIN_PANEL)])
         self._show(self.before_after, pair, (pair.shape[1], pair.shape[0]))
 

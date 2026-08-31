@@ -149,13 +149,20 @@ def _page_summary(pdf, result, name, scores):
 
     for index, (image, title) in enumerate((
             (result["input"], "Input"),
-            (result["enhanced"], "Enhanced result"))):
-        axes = figure.add_axes([0.08 + index * 0.46, 0.66, 0.38, 0.24])
+            (result["enhanced"], "1. Enhanced (greyscale)"),
+            (result["binary"], "2. Binary ridge map"))):
+        axes = figure.add_axes([0.06 + index * 0.315, 0.68, 0.27, 0.20])
         _show(axes, image, title)
 
-    figure.text(0.5, 0.64, "The readings below describe this print.",
+    figure.text(0.5, 0.655,
+                "The enhancement produces two outputs. The greyscale image is "
+                "the enhancement itself, in the sense of\n"
+                "Hong, Wan and Jain equation 26; the binary ridge map is "
+                "derived from it to isolate ridge structures.",
+                ha="center", fontsize=8, color=_MUTED)
+    figure.text(0.5, 0.615, "The readings below describe this print.",
                 ha="center", fontsize=8.5, color=_MUTED)
-    _table(figure, _readings(result, scores), top=0.60)
+    _table(figure, _readings(result, scores), top=0.575)
 
     pdf.savefig(figure)
     plt.close(figure)
@@ -172,8 +179,10 @@ def _page_process(pdf, result, name):
 
     panels = [("Input", result["input"], "the image as captured")]
     panels += [(title, image, caption) for title, image, caption in stages]
-    panels.append(("Enhanced result", result["enhanced"],
-                   "dark ridges on a white background"))
+    panels += [("Output 1: enhanced", result["enhanced"],
+                "the enhancement itself, for matching"),
+               ("Output 2: binary ridges", result["binary"],
+                "ridges isolated, for feature analysis")]
 
     # Two rows rather than one. Seven panels across a single row leaves each
     # caption too narrow, and the captions carry the measurements, so they
@@ -192,7 +201,9 @@ def _page_process(pdf, result, name):
         _show(axes, image, title, "\n".join(_wrap(caption, 34)))
 
     figure.text(0.5, 0.022,
-                "Stage order follows Hong, Wan and Jain (1998), section 2.2: "
+                "Both outputs are read from the same Gabor response, so "
+                "neither follows the other. Stage order follows "
+                "Hong, Wan and Jain (1998), section 2.2: "
                 "normalise, orientation, frequency, region mask, filter.",
                 ha="center", fontsize=8.5, color=_MUTED)
     pdf.savefig(figure)

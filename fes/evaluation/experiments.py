@@ -173,8 +173,11 @@ def figures(root, out_dir="outputs", per_level=8, seed=7, verbose=True):
 
         if want_stages:
             panels = [_panel(result["input"], f"{name} {level} (input)")]
-            panels += [_panel(img, title)
-                       for title, img in result["stages"].items()]
+            panels += [_panel(image, title)
+                       for title, image, _caption in result["stages"]]
+            # Both outputs, since neither is derived from the other.
+            panels += [_panel(result["enhanced"], "enhanced (greyscale)"),
+                       _panel(result["binary"], "binary ridge map")]
             path = os.path.join(out_dir, "figure_pipeline_stages.png")
             cv2.imwrite(path, np.hstack(panels))
             if verbose:
@@ -202,7 +205,8 @@ def figures(root, out_dir="outputs", per_level=8, seed=7, verbose=True):
         for start in range(0, len(entries), 4):
             block = entries[start:start + 4]
             top = [_panel(r["input"], f"{n} (input)") for n, r in block]
-            bottom = [_panel(r["binary"], "enhanced") for _, r in block]
+            bottom = [_panel(r["binary"], "binary ridge map")
+                      for _, r in block]
             blank = np.full_like(top[0], 255)
             while len(top) < 4:
                 top.append(blank)
