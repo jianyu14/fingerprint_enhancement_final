@@ -70,6 +70,7 @@ class PipelineApp:
         self._batch = []
         self._foreground = None
         self._objects = []
+        self._reference = None
         self._tunables = DEFAULT_CONFIG.tunables
         self._sliders = {}
         self._video_stop = False
@@ -420,7 +421,10 @@ class PipelineApp:
             truth = self._ground_truth(path, result["input"].shape)
             scores = (metrics.evaluate(result, truth[0], truth[1], truth[2])
                       if truth else None)
-            self.events.put(("result", (path, result, scores)))
+            # The clean reference is shown as well as scored against, so that
+            # what the numbers compare to is visible rather than implied.
+            reference = truth[2] if truth else None
+            self.events.put(("result", (path, result, scores, reference)))
         except Exception as error:
             self.events.put(("run_error", str(error)))
 
@@ -451,10 +455,11 @@ class PipelineApp:
         self.status.set("Running the pipeline...")
         self._run_async()
 
-    def _apply_result(self, path, result, scores):
+    def _apply_result(self, path, result, scores, reference=None):
         """Show a finished run. Called on the main thread from the queue."""
         self._result = result
         self._scores = scores
+        self._reference = reference
         info = dataset.parse_image_name(path)
         self.info.config(
             text=f"{os.path.basename(path)}   ·   "
@@ -491,6 +496,7 @@ class PipelineApp:
     # One size for the two main images, one for every process step, so the
     # panels line up and none of them is cropped.
     _MAIN_PANEL = (240, 285)
+    _MAIN_PANEL_4 = (200, 240)
     _STEP_PANEL = (150, 175)
 
     def _captioned(self, image, title, caption=None, size=None):
@@ -528,15 +534,24 @@ class PipelineApp:
     def _render_workspace(self, result):
         # Every panel is the same size, and each is small enough that the
         # pair and the whole process strip fit the window together.
-        pair = np.hstack([
+        size = (self._MAIN_PANEL_4 if self._reference is not None
+                else self._MAIN_PANEL)
+        panels = [
             self._captioned(result["input"], "INPUT",
-                            "the image as captured", self._MAIN_PANEL),
+                            "the image as captured", size),
             self._captioned(result["enhanced"], "1. ENHANCED (GREYSCALE)",
-                            "the enhancement, for matching",
-                            self._MAIN_PANEL),
+                            "the enhancement, for matching", size),
             self._captioned(result["binary"], "2. BINARY RIDGE MAP",
-                            "ridges isolated, for features",
-                            self._MAIN_PANEL)])
+                            "ridges isolated, for features", size)]
+        if self._reference is not None:
+            # Shown last and captioned plainly, because it is NOT an input to
+            # the enhancement: the system never sees it while producing the
+            # result, it is only what the result is afterwards measured
+            # against.
+            panels.append(self._captioned(
+                self._reference, "CLEAN REFERENCE",
+                "scoring only, not used to enhance", size))
+        pair = np.hstack(panels)
         self._show(self.before_after, pair, (pair.shape[1], pair.shape[0]))
 
         panels = [self._captioned(image, title, caption, self._STEP_PANEL)
