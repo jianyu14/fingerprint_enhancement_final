@@ -1,0 +1,167 @@
+# Fingerprint Enhancement System (Mode B)
+
+An end-to-end system that restores ridge clarity in noise-degraded fingerprint
+images, built on the orientation-field and ridge-frequency Gabor method of
+Hong, Wan and Jain (1998). Four member-owned modules are integrated into one
+working application with a desktop interface, batch processing, PDF reporting
+and a measured evaluation against ground truth.
+
+## Pipeline (four member-owned modules)
+
+Stage order follows section 2.2 of the reference paper: normalise, orientation,
+frequency, region mask, filter.
+
+- **M1 `m1_preprocess`** - detects the black padding left by a rotation;
+  removes impulse noise with a *switching* median that repairs only the
+  corrupted pixels; removes residual Gaussian noise with non-local means whose
+  strength is set from a measured noise estimate; contrast-stretches over the
+  valid region; normalises to the paper's mean and variance (M0 = 100,
+  VAR0 = 100).
+- **M2 `m2_orientation`** - ridge orientation field by the block
+  least-mean-square estimator (w = 16), smoothed in the doubled-angle vector
+  domain with a 5 x 5 filter *at block level*, which preserves the curvature
+  around cores and deltas.
+- **M3 `m3_frequency`** - ridge frequency image from the x-signature of a
+  32 x 16 oriented window per block, with blocks outside the physically valid
+  range marked invalid and then filled by the paper's iterative Gaussian
+  interpolation, followed by a 7 x 7 low-pass filter.
+- **M4 `m4_gabor`** - block segmentation of the print; the three-region
+  classification (well-defined, recoverable, unrecoverable) with the paper's
+  rejection rule; and a Gabor bank tuned to BOTH the local orientation and the
+  local ridge frequency, applied only where ridge structure can be recovered.
+
+Integration: `pipeline/pipeline.py` chains the four modules and returns every
+intermediate product that the interface, the report and the evaluation use.
+
+## Shared core requirements
+
+- **Preprocessing** - M1 (`m1_preprocess/preprocess.py`).
+- **Image calibration** - `common/calibration.py`. Uniform scaling onto a
+  common grid with the shorter side padded, so aspect ratio is preserved, plus
+  the physical pixel size so measurements are reported in millimetres.
+- **Object detection** - `common/detection.py`. Print contour and bounding box
+  taken from the region mask the pipeline produced, and per-ridge contours,
+  boxes and shape properties from the binary ridge map.
+- **Data analysis dashboard** - the Dashboard tab: input statistics,
+  calibration, ridge structure, region-mask breakdown, object detection, and
+  the ground-truth scores when a clean reference twin is available.
+
+## Extra efforts
+
+- **PDF reporting** - `reporting/pdf_report.py`; the "Export PDF" button in
+  the interface, `main.py --pdf` for a single image, and a contact sheet for a
+  batch.
+- **Video processing** - `video/video_processing.py` and the Video tab;
+  per-frame enhancement of a stream, with a demo video assembled from a folder
+  of images.
+- **Bulk ingestion** - "Bulk: select folder" in the interface, and
+  `main.py --folder`.
+- **Ridge validation overlay** - the Validation tab. Enhanced ridges are drawn
+  over the input in green where they follow a genuine ridge and red where they
+  do not, with a supported percentage. When the clean reference twin of the
+  print is available the comparison is made against that instead, and the
+  precision, recall and segmentation scores are reported.
+- **Measured evaluation against ground truth** - the `evaluation` package,
+  described below.
+
+## Results
+
+Measured over 120 images, 40 randomly sampled from each noise level
+(`python -m evaluation.run_evaluation --per-level 40 --seed 42`):
+
+| Measure | Simple | Medium | Hard |
+|---|---|---|---|
+| Segmentation IoU | 0.901 | 0.914 | 0.896 |
+| Background leaked into the mask | 3.7% | 3.1% | 6.6% |
+| Print area cut out of the mask | 6.8% | 5.9% | 4.7% |
+| Ridge precision (enhanced ridges that are genuine) | 0.880 | 0.899 | 0.853 |
+| Ridge recall (genuine ridges recovered) | 0.935 | 0.936 | 0.898 |
+| Ridge F1 | 0.905 | 0.915 | 0.869 |
+| PSNR / SSIM against the clean twin | 13.6 / 0.647 | 14.0 / 0.682 | 12.4 / 0.604 |
+
+`outputs/table_previous_vs_current.csv` compares these against the earlier
+version of this pipeline on an identical sample. The largest gains are on the
+Hard level, where segmentation IoU rises from 0.635 to 0.892 and ridge F1 from
+0.675 to 0.871.
+
+Figures for the report are produced by
+`python -m evaluation.make_figures`, and the methodology flowchart by
+`python -m reporting.flowchart`.
+
+## Evaluation method
+
+Each altered image has a clean twin in `Real/`. The alterations were measured
+rather than assumed: Simple adds Gaussian noise only and is pixel-aligned with
+its twin; Medium adds noise and a rotation of exactly 5 degrees; Hard adds
+dense impulse noise and a rotation of exactly 10 degrees. Because the rotation
+is a known constant, the twin can be rotated to match and used as
+pixel-accurate ground truth at **all three levels**, not only the unrotated
+one.
+
+Ridge precision is measured over the region the system claims to have
+enhanced; ridge recall is measured over the whole true print, so declaring
+part of the print unrecoverable is charged for rather than being free. The
+ground-truth print mask and ridge map are derived from the clean twin by a
+deliberately different and simpler method than the one under test, so the
+system is not being marked against itself.
+
+## Scope
+
+The system targets **noise-degraded** prints, which in this dataset are
+person01 to person14. person15 onward are the untouched, much smaller source
+images carrying structural damage - obliteration, central rotation and Z-cut -
+where ridge information has been physically removed rather than obscured. That
+is a reconstruction problem, not an enhancement problem, and it is outside the
+stated scope; those images are skipped by default and the interface says so
+when it skips them.
+
+## Limitations
+
+- Roughly 5 to 7 per cent of the print area is cut out of the mask at the
+  faint periphery, where ridge evidence genuinely fades. Enlarging the mask to
+  recover it was tested and admitted more background than it recovered print.
+- Ridge coverage runs 16 to 19 per cent above ground truth, so the enhanced
+  ridges are slightly thicker than the true ones. This is inherent to Gabor
+  reconstruction at a fixed envelope width and does not merge separate ridges,
+  which the coverage measure would show as a much larger error.
+- On the Hard level, blocks where impulse noise has destroyed the local ridge
+  signal are classified unrecoverable and left blank rather than filled in.
+  This is deliberate: there is no evidence there to restore, and inventing
+  ridges would be worse than declaring the gap.
+- Scars and creases in the original capture remain visible as disturbances in
+  the ridge flow. They are genuine features of the print, not noise.
+
+## Run
+
+    python -m pip install -r requirements.txt
+    python gui.py                                        # interactive
+    python main.py --image fingerprint.bmp --out outputs
+    python main.py --folder images/ --out outputs --pdf
+    python -m evaluation.run_evaluation --root <dataset> --per-level 40
+
+## Attribution and disclosure
+
+- Method: L. Hong, Y. Wan and A. Jain, "Fingerprint Image Enhancement:
+  Algorithm and Performance Evaluation", *IEEE Transactions on Pattern
+  Analysis and Machine Intelligence*, 20(8), 1998, pp. 777-789. The
+  normalisation (section 2.3), orientation estimation (2.4), ridge frequency
+  estimation and interpolation (2.5), region mask (2.6) and Gabor filtering
+  (2.7) all follow this paper, including its parameter values: w = 16,
+  wF = 5, oriented window 32 x 16, valid frequency range [1/25, 1/3] at
+  500 dpi, interpolation kernel 7 x 7 with variance 9, low-pass 7 x 7,
+  Gabor space constants dx = dy = 4.0 with wg = 11, and rejection below 40 per
+  cent recoverable.
+- Deviation from the paper, stated explicitly: section 2.6 classifies blocks
+  with a one-nearest-neighbour rule over six prototypes clustered from 2,000
+  hand-labelled patterns. No hand-labelled set exists here, so per-feature
+  boundaries were calibrated instead against 13,690 in-print blocks taken from
+  60 clean images of this dataset
+  (`python -m evaluation.calibrate_regions`).
+- No third-party fingerprint library is used. The system is built on OpenCV,
+  NumPy, SciPy, scikit-image, Pillow, matplotlib and pandas only; every stage
+  of the method is implemented in this codebase.
+- No deep learning is used. The problem here is noise degradation, which the
+  classical method addresses directly, and no domain-matched training data is
+  available for this dataset.
+- AI assistance was used during development and is disclosed in accordance
+  with the assignment's AI usage policy.

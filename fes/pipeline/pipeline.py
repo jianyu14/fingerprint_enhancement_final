@@ -1,0 +1,140 @@
+# Team integration - the complete end-to-end fingerprint enhancement pipeline.
+"""Chains the four member modules into one working solution (Mode B).
+
+    raw image
+      -> M1  padding detection, switching median, adaptive non-local means,
+             contrast stretch, Hong-Wan-Jain normalisation
+      -> M2  block ridge orientation field, smoothed in the doubled-angle
+             domain at block level
+      -> M3  block ridge frequency image via the x-signature, with
+             interpolation of invalid blocks
+      -> M4  segmentation, three-region mask, then a Gabor bank tuned to the
+             local orientation AND the local frequency
+      -> enhanced greyscale print and binary ridge map
+
+Order rationale
+---------------
+This is the order given in section 2.2 of Hong, Wan and Jain (1998):
+normalise, orientation, frequency, region mask, filter. The region mask comes
+*after* orientation and frequency because the features that decide whether a
+block is recoverable - the shape of its x-signature and the coherence of its
+orientation - are by-products of those two stages. An earlier version of this
+pipeline segmented first, using raw block variance, which cannot distinguish
+dense impulse noise from ridge texture and therefore classified the entire
+Hard-level background as print.
+
+Reference:
+    L. Hong, Y. Wan and A. Jain, "Fingerprint image enhancement: Algorithm and
+    performance evaluation", IEEE TPAMI, 20(8), 1998, pp. 777-789.
+"""
+
+import cv2
+import numpy as np
+
+from m1_preprocess import preprocess as m1
+from m2_orientation import orientation as m2
+from m3_frequency import frequency as m3
+from m4_gabor import gabor as m4
+
+
+def run(image, cfg=None, want_stages=False):
+    """Run the full pipeline on a single greyscale image.
+
+    Returns a dictionary holding every intermediate product the interface,
+    the report and the evaluation harness need.
+    """
+    # M1: clean the image and recover which pixels carry real captured data.
+    pre = m1.run(image, getattr(cfg, "preprocess", None) if cfg else None)
+    denoised = pre["image"]
+    normalised = pre["normalised"]
+
+    # M2: ridge orientation field, estimated and smoothed on the block grid.
+    field = m2.run(normalised)
+    block = field["block"]
+
+    # M3: ridge frequency image, plus the x-signature shape features that the
+    # region-mask classifier needs.
+    freq = m3.run(normalised, field["orientation_blocks"])
+    wavelength_map = m3.to_pixels(freq["wavelength_blocks"], image.shape)
+
+    # M4: segment the print, classify its blocks into the three regions, then
+    # filter only where there is evidence of recoverable ridge structure.
+    mask = m4.segment(denoised, freq["amplitude"], pre["valid"], block)
+    region_blocks, region_pixels, region_stats = m4.region_mask(
+        mask, freq["amplitude"], field["coherence_blocks"], freq["valid"],
+        block, image.shape)
+
+    enhanced = m4.enhance(normalised, field["orientation"], wavelength_map,
+                          region_pixels)
+    binary = m4.binarise(normalised, field["orientation"], wavelength_map,
+                         region_pixels)
+
+    result = {
+        "input": image,
+        "preprocessed": denoised,
+        "normalised": normalised,
+        "valid": pre["valid"],
+        "padding": pre["padding"],
+        "noise_sigma": pre["noise_sigma"],
+        "impulse_pct": pre["impulse_pct"],
+        "orientation": field["orientation"],
+        "orientation_blocks": field["orientation_blocks"],
+        "coherence": field["coherence"],
+        "coherence_blocks": field["coherence_blocks"],
+        "wavelength_map": wavelength_map,
+        "wavelength": freq["median_wavelength"],
+        "frequency_valid_pct": 100.0 * float(freq["valid"].mean()),
+        "block": block,
+        "mask": mask,
+        "region_blocks": region_blocks,
+        "region_map": region_pixels,
+        "region_stats": region_stats,
+        "enhanced": enhanced,
+        "binary": binary,
+    }
+    if want_stages:
+        result["stages"] = {
+            "1. Denoised": denoised,
+            "2. Orientation": m2.visualise(field["orientation"]),
+            "3. Ridge frequency": m3.visualise(freq["wavelength_blocks"],
+                                               image.shape),
+            "4. Region mask": m4.region_overlay(region_pixels),
+            "5. Enhanced": enhanced,
+            "6. Binary": binary,
+        }
+    return result
+
+
+def region_overlay(result):
+    """Colour the three-region classification for the dashboard."""
+    return m4.region_overlay(result["region_map"])
+
+
+def validation_overlay(result):
+    """Overlay the enhanced ridges on the denoised input.
+
+    Green marks an enhanced ridge that coincides with a genuine dark ridge in
+    the input; red marks one with no support in the input. The reported
+    percentage is the fraction of enhanced ridge pixels that are supported,
+    which is the check that the enhancement is restoring ridges rather than
+    inventing them.
+    """
+    denoised = result["preprocessed"]
+    mask = result["region_map"] > m4.UNRECOVERABLE
+
+    # A ridge in the input is a pixel darker than its local background. The
+    # background is estimated with a blur far wider than one ridge period so
+    # that the ridges themselves do not bias it.
+    background = cv2.GaussianBlur(denoised, (0, 0), 12)
+    genuine = (background.astype(np.int16) - denoised.astype(np.int16)) > 8
+    genuine = cv2.dilate(genuine.astype(np.uint8),
+                         np.ones((3, 3), np.uint8)) > 0
+
+    enhanced_ridge = (result["binary"] < 128) & mask
+    overlay = cv2.cvtColor(denoised, cv2.COLOR_GRAY2BGR)
+    overlay[enhanced_ridge & genuine] = (0, 220, 0)
+    overlay[enhanced_ridge & ~genuine] = (0, 0, 255)
+
+    total = max(int(enhanced_ridge.sum()), 1)
+    agreement = 100.0 * float((enhanced_ridge & genuine).sum()) / total
+    return overlay, agreement
