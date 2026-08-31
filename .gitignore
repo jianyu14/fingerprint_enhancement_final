@@ -1,0 +1,25 @@
+# Python bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Editor and OS clutter
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Generated at run time. The figures and tables checked into fes/outputs are
+# the ones referenced by the report; anything else written there by a batch
+# run is local scratch and is not tracked.
+fes/outputs/*_enhanced.png
+fes/outputs/*_binary.png
+fes/outputs/*_report.pdf
+fes/outputs/batch_report.pdf
+fes/outputs/video_*.mp4
