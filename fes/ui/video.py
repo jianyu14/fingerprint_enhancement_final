@@ -11,10 +11,10 @@ from dataclasses import dataclass
 from typing import Optional, Callable
 import cv2, numpy as np
 
-from config import DEFAULT_CONFIG
-from common.calibration import calibrate
+from ..config import DEFAULT_CONFIG
+from ..shared.calibration import calibrate
 
-from pipeline import pipeline
+from .. import pipeline
 
 
 @dataclass

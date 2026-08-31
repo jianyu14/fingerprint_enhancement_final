@@ -16,20 +16,39 @@ noise level: dense impulse noise plus a 10 degree rotation.*
 
 ## Repository layout
 
+Everything is reached through `run.py`. There is one entry point, not several.
+
+    run.py                   the only thing you run
+    requirements.txt
     fes/
-      m1_preprocess/     M1  denoising and normalisation
-      m2_orientation/    M2  ridge orientation field
-      m3_frequency/      M3  ridge frequency image
-      m4_gabor/          M4  region mask and Gabor filtering
-      pipeline/              integration of the four modules
-      common/                calibration, object detection, dataset loading
-      evaluation/            ground truth, metrics, experiment runners
-      reporting/             PDF report and flowchart generation
-      video/                 per-frame video processing
-      docs/                  flowchart and interface screenshots
+      cli.py                 every command, in one place
+      pipeline.py            team integration: chains M1 to M4
+      config.py              calibration and detection settings
+      modules/               INDIVIDUAL CONTRIBUTION - one file per member
+        m1_preprocess.py     M1  denoising and normalisation
+        m2_orientation.py    M2  ridge orientation field
+        m3_frequency.py      M3  ridge frequency image
+        m4_gabor.py          M4  region mask and Gabor filtering
+      shared/                SHARED CORE REQUIREMENTS
+        calibration.py       spatial scaling and physical pixel size
+        detection.py         contour, bounding box and ridge objects
+        dataset.py           image loading and clean-twin lookup
+      evaluation/
+        groundtruth.py       ground truth recovered from the clean twin
+        metrics.py           the measures reported below
+        experiments.py       evaluation, figures and calibration runs
+      reporting/
+        report.py            PDF export
+        flowchart.py         methodology flowchart
+      ui/
+        desktop.py           the application window
+        video.py             per-frame video processing
+      docs/                  the generated flowchart
       outputs/               result figures and measured result tables
-      gui.py                 desktop interface
-      main.py                command-line entry point
+
+Stage-specific parameters live with the stage that uses them, next to the
+reasoning and the measurements that justify them, rather than in a single
+configuration object threaded through every function.
 
 ## Pipeline (four member-owned modules)
 
@@ -57,17 +76,17 @@ frequency, region mask, filter.
   rejection rule; and a Gabor bank tuned to BOTH the local orientation and the
   local ridge frequency, applied only where ridge structure can be recovered.
 
-Integration: `fes/pipeline/pipeline.py` chains the four modules and returns
+Integration: `fes/pipeline.py` chains the four modules and returns
 every intermediate product that the interface, the report and the evaluation
 use.
 
 ## Shared core requirements
 
-- **Preprocessing** - M1 (`fes/m1_preprocess/preprocess.py`).
-- **Image calibration** - `fes/common/calibration.py`. Uniform scaling onto a
+- **Preprocessing** - M1 (`fes/modules/m1_preprocess.py`).
+- **Image calibration** - `fes/shared/calibration.py`. Uniform scaling onto a
   common grid with the shorter side padded, so aspect ratio is preserved, plus
   the physical pixel size so measurements are reported in millimetres.
-- **Object detection** - `fes/common/detection.py`. Print contour and bounding
+- **Object detection** - `fes/shared/detection.py`. Print contour and bounding
   box taken from the region mask the pipeline produced, and per-ridge contours,
   boxes and shape properties from the binary ridge map.
 - **Data analysis dashboard** - the Dashboard tab: input statistics,
@@ -76,14 +95,14 @@ use.
 
 ## Extra efforts
 
-- **PDF reporting** - `fes/reporting/pdf_report.py`; the "Export PDF" button
-  in the interface, `main.py --pdf` for a single image, and a contact sheet for
+- **PDF reporting** - `fes/reporting/report.py`; the "Export PDF" button
+  in the interface, `run.py enhance --pdf` for a single image, and a contact sheet for
   a batch.
-- **Video processing** - `fes/video/video_processing.py` and the Video tab;
+- **Video processing** - `fes/ui/video.py` and the Video tab;
   per-frame enhancement of a stream, with a demo video assembled from a folder
   of images.
 - **Bulk ingestion** - "Bulk: select folder" in the interface, and
-  `main.py --folder`.
+  `run.py enhance --folder`.
 - **Ridge validation overlay** - the Validation tab. Enhanced ridges are drawn
   over the input in green where they follow a genuine ridge and red where they
   do not, with a supported percentage. When the clean reference twin of the
@@ -95,7 +114,7 @@ use.
 ## Results
 
 Measured over 120 images, 40 randomly sampled from each noise level
-(`python -m evaluation.run_evaluation --per-level 40 --seed 42`):
+(`python run.py evaluate --root <dataset> --per-level 40 --seed 42`):
 
 | Measure | Simple | Medium | Hard |
 |---|---|---|---|
@@ -117,8 +136,8 @@ all - green well-defined, orange recoverable, dark unrecoverable:
 
 ![Three-region mask](fes/outputs/figure_region_mask.png)
 
-Figures are produced by `python -m evaluation.make_figures`, and the
-methodology flowchart by `python -m reporting.flowchart`.
+Figures are produced by `python run.py figures`, and the methodology
+flowchart by `python run.py flowchart`.
 
 ## Evaluation method
 
@@ -172,18 +191,27 @@ when it skips them.
 
 ## Run
 
-All commands are run from inside the `fes` directory.
+Install the dependencies once, from the folder containing `run.py`:
 
-    cd fes
     python -m pip install -r requirements.txt
 
-    python gui.py                                        # interactive
-    python main.py --image fingerprint.bmp --out outputs
-    python main.py --folder images/ --out outputs --pdf
+Then open the application:
 
-    python -m evaluation.run_evaluation --root <dataset> --per-level 40
-    python -m evaluation.make_figures --root <dataset> --out outputs
-    python -m reporting.flowchart --out docs
+    python run.py
+
+That is the normal way to use the system. Everything else is a subcommand of
+the same entry point:
+
+    python run.py --help                                 list every command
+    python run.py enhance --image print.bmp --pdf        enhance one image
+    python run.py enhance --folder images/ --out outputs enhance a folder
+    python run.py evaluate --root <dataset>              score against ground truth
+    python run.py figures  --root <dataset>              regenerate the figures
+    python run.py calibrate --root <dataset>             re-derive the boundaries
+    python run.py flowchart                              regenerate the flowchart
+    python run.py video --source <folder or video>       per-frame processing
+
+`python -m fes` is equivalent to `python run.py`.
 
 The dataset is not included in this repository. `<dataset>` is the folder
 holding `Real/` and `Altered/Simple`, `Altered/Medium`, `Altered/Hard`.
@@ -205,7 +233,7 @@ holding `Real/` and `Altered/Simple`, `Altered/Medium`, `Altered/Hard`.
   hand-labelled patterns. No hand-labelled set exists here, so per-feature
   boundaries were calibrated instead against 13,690 in-print blocks taken from
   60 clean images of this dataset
-  (`python -m evaluation.calibrate_regions`).
+  (`python run.py calibrate`).
 - No third-party fingerprint library is used. The system is built on OpenCV,
   NumPy, SciPy, scikit-image, Pillow, matplotlib and pandas only; every stage
   of the method is implemented in this codebase.

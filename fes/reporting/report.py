@@ -23,7 +23,7 @@ matplotlib.use("Agg")                   # no display needed when exporting
 import matplotlib.pyplot as plt         # noqa: E402  (after backend selection)
 from matplotlib.backends.backend_pdf import PdfPages   # noqa: E402
 
-from config import MODULES              # noqa: E402
+from ..config import MODULES              # noqa: E402
 
 _TITLE = "Fingerprint Enhancement System - Results Report"
 _SUBTITLE = ("BMDS2133 Image Processing, Mode B. Method after Hong, Wan and "
@@ -153,21 +153,6 @@ def export_single(result, name, out_path, overlay=None, agreement=None,
             _validation_page(pdf, overlay, agreement or 0.0, name)
     return out_path
 
-
-def export_batch(entries, out_path, summary_lines=None):
-    """Write one report covering several enhanced images.
-
-    ``entries`` is a sequence of (name, result) pairs.
-    """
-    directory = os.path.dirname(os.path.abspath(out_path))
-    if directory:
-        os.makedirs(directory, exist_ok=True)
-    with PdfPages(out_path) as pdf:
-        header = summary_lines or [f"Images processed: {len(entries)}"]
-        _cover_page(pdf, header)
-        for name, result in entries:
-            _result_pages(pdf, result, name)
-    return out_path
 
 
 def export_contact_sheet(entries, out_path, columns=4):

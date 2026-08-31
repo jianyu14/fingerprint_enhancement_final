@@ -1,7 +1,7 @@
 # Reporting - system flowchart for the methodology section.
 """Draws the pipeline flowchart from the same description the code follows.
 
-    python -m reporting.flowchart --out docs
+    python run.py flowchart --out docs
 
 Generating the diagram rather than drawing it by hand keeps it honest: the
 stage order and the operations listed here are the ones the pipeline actually
@@ -9,7 +9,6 @@ performs, so the methodology figure cannot quietly fall out of step with the
 implementation the way a hand-drawn image does.
 """
 
-import argparse
 import os
 
 import matplotlib
@@ -112,15 +111,10 @@ def draw(out_path):
     return out_path
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", default="docs")
-    args = parser.parse_args()
-    os.makedirs(args.out, exist_ok=True)
-    path = draw(os.path.join(args.out, "flowchart.png"))
+def write(out_dir="docs"):
+    """Write the flowchart as PNG and SVG into ``out_dir``."""
+    os.makedirs(out_dir, exist_ok=True)
+    path = draw(os.path.join(out_dir, "flowchart.png"))
     print("wrote", path)
     print("wrote", os.path.splitext(path)[0] + ".svg")
-
-
-if __name__ == "__main__":
-    main()
+    return path

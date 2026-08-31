@@ -21,7 +21,7 @@ what the topic scope means by isolating ridge structures for feature analysis.
 import cv2
 import numpy as np
 
-from config import DetectionConfig
+from ..config import DetectionConfig
 
 
 def detect_foreground(mask: np.ndarray) -> dict:

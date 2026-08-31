@@ -20,12 +20,12 @@ except ImportError:                     # headless environment
 import cv2
 import numpy as np
 
-from common import dataset, detection
-from common.calibration import calibrate
-from config import DEFAULT_CONFIG
-from evaluation import groundtruth, metrics
-from pipeline import pipeline
-from reporting import pdf_report
+from ..shared import dataset, detection
+from ..shared.calibration import calibrate
+from ..config import DEFAULT_CONFIG
+from ..evaluation import groundtruth, metrics
+from .. import pipeline
+from ..reporting import report as pdf_report
 
 BG = "#0F172A"
 PANEL = "#1E293B"
@@ -268,11 +268,7 @@ class PipelineApp:
             return
         self.status.set("Running pipeline...")
         try:
-            raw = dataset.read_raw(path)
-            calibration = calibrate(raw, DEFAULT_CONFIG.calibration)
-            result = pipeline.run(calibration["image"], DEFAULT_CONFIG,
-                                  want_stages=True)
-            result["calibration"] = calibration
+            result = pipeline.run_file(path, DEFAULT_CONFIG, want_stages=True)
         except Exception as error:
             messagebox.showerror("Failed", str(error))
             self.status.set("Failed.")

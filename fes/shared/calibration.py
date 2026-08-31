@@ -24,7 +24,7 @@ one pixel covers the same physical distance along both axes.
 import cv2
 import numpy as np
 
-from config import CalibrationConfig
+from ..config import CalibrationConfig
 
 # Padding is placed at the background level rather than at zero, so that the
 # padded border is not mistaken for the black wedge left by a rotation.

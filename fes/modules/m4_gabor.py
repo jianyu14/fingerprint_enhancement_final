@@ -85,7 +85,7 @@ UNRECOVERABLE, RECOVERABLE, WELL_DEFINED = 0, 1, 2
 
 # --------------------------------------------------------- segmentation ---
 
-def _block_mean(field, blocks_y, blocks_x):
+def block_mean(field, blocks_y, blocks_x):
     """Mean of a pixel field over the block grid."""
     return cv2.resize(field.astype(np.float32), (blocks_x, blocks_y),
                       interpolation=cv2.INTER_AREA)
@@ -123,13 +123,13 @@ def segment(image, amplitude_blocks, valid, block=16):
     height, width = image.shape
     blocks_y, blocks_x = amplitude_blocks.shape
 
-    darkness = 255.0 - _block_mean(image, blocks_y, blocks_x)
+    darkness = 255.0 - block_mean(image, blocks_y, blocks_x)
     score = _standardise(amplitude_blocks) + 0.5 * _standardise(darkness)
 
     # Blocks lying mostly in the rotation padding carry no evidence either
     # way, so they are pushed below any threshold rather than being allowed to
     # influence it.
-    valid_fraction = _block_mean(valid, blocks_y, blocks_x) / 255.0
+    valid_fraction = block_mean(valid, blocks_y, blocks_x) / 255.0
     score = np.where(valid_fraction < 0.5, score.min(), score)
 
     scaled = cv2.normalize(score, None, 0, 255,
@@ -236,7 +236,7 @@ def region_mask(mask, amplitude_blocks, coherence_blocks, frequency_valid,
     """
     shape = shape or mask.shape
     blocks_y, blocks_x = amplitude_blocks.shape
-    inside = _block_mean(mask, blocks_y, blocks_x) > 127
+    inside = block_mean(mask, blocks_y, blocks_x) > 127
 
     # Block-level classification, kept for the dashboard statistics.
     well_defined = (inside

@@ -31,10 +31,32 @@ Reference:
 import cv2
 import numpy as np
 
-from m1_preprocess import preprocess as m1
-from m2_orientation import orientation as m2
-from m3_frequency import frequency as m3
-from m4_gabor import gabor as m4
+from .config import DEFAULT_CONFIG
+from .modules import m1_preprocess as m1
+from .modules import m2_orientation as m2
+from .modules import m3_frequency as m3
+from .modules import m4_gabor as m4
+from .shared import dataset
+from .shared.calibration import calibrate
+
+
+def run_file(path, cfg=None, want_stages=False):
+    """Read an image from disk, calibrate it, and run the pipeline.
+
+    This is the single path from a file to a result. The application, the
+    command line, the video processing and the evaluation all call it, so the
+    read-calibrate-enhance sequence is defined once; it was previously
+    repeated, with small differences, in four places.
+
+    The calibration metadata is attached to the result so that the dashboard
+    and the report can express measurements in millimetres.
+    """
+    cfg = cfg or DEFAULT_CONFIG
+    calibration = calibrate(dataset.read_raw(path), cfg.calibration)
+    result = run(calibration["image"], cfg, want_stages=want_stages)
+    result["calibration"] = calibration
+    result["source_path"] = path
+    return result
 
 
 def run(image, cfg=None, want_stages=False):

@@ -134,32 +134,12 @@ def coherence(normalised, block=BLOCK, filter_size=_FILTER):
     return to_pixels(coherence_blocks, normalised.shape)
 
 
-def normalise_unit(image):
-    """Zero mean, unit standard deviation. Retained for callers that need it."""
-    img = image.astype(np.float32)
-    return (img - img.mean()) / (img.std() + 1e-6)
-
 
 def visualise(orientation):
     """Greyscale rendering of the orientation field, for the interface."""
     return cv2.normalize(np.cos(2 * orientation), None, 0, 255,
                          cv2.NORM_MINMAX).astype(np.uint8)
 
-
-def line_overlay(image, orientation, step=BLOCK, mask=None):
-    """Draw the orientation field as a line field over the image."""
-    canvas = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
-    half = step // 2
-    for y in range(half, image.shape[0] - half, step):
-        for x in range(half, image.shape[1] - half, step):
-            if mask is not None and mask[y, x] == 0:
-                continue
-            angle = orientation[y, x]
-            dx = int(round(half * np.cos(angle)))
-            dy = int(round(half * np.sin(angle)))
-            cv2.line(canvas, (x - dx, y - dy), (x + dx, y + dy),
-                     (0, 90, 255), 1, cv2.LINE_AA)
-    return canvas
 
 
 def run(normalised, cfg=None):
