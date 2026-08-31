@@ -608,11 +608,7 @@ class PipelineApp:
                      font=("Segoe UI Semibold", 9)).pack(anchor="w", padx=10,
                                                          pady=(8, 2))
             if title.startswith("Measured") and not self._scores:
-                tk.Label(self.readings,
-                         text="These need the clean original of this print. "
-                              "Open an image from the dataset's Altered "
-                              "folder and the twin in Real/ is found "
-                              "automatically.",
+                tk.Label(self.readings, text=self._no_scores_reason(),
                          bg=PANEL, fg=MUTE, font=("Segoe UI", 8),
                          wraplength=240, justify="left").pack(
                              anchor="w", padx=10, pady=(0, 4))
@@ -625,6 +621,26 @@ class PipelineApp:
                          font=("Segoe UI", 8), width=17).pack(side="left")
                 tk.Label(line, text=value, bg=PANEL, fg=colour, anchor="w",
                          font=("Consolas", 9)).pack(side="left")
+
+    def _no_scores_reason(self):
+        """Why the ground-truth scores are absent for the current image.
+
+        A clean reference image and an unrecognised file are different
+        situations, and reporting both as "no twin found" makes the first look
+        like a failure when it is simply the nature of the input.
+        """
+        info = dataset.parse_image_name(self._image_path or "")
+        if info.get("kind") == "real":
+            return ("This image is already the clean original, so there is "
+                    "nothing to measure it against. Open one of its degraded "
+                    "copies from Altered/ to see the scores.")
+        if not info:
+            return ("Scores need the clean original of this print. This file "
+                    "is not part of the paired dataset, so no original could "
+                    "be identified.")
+        return ("The clean original of this print was not found. It is "
+                "expected in the dataset's Real/ folder, beside the Altered/ "
+                "folder this image came from.")
 
     def _render_detection(self, result):
         self._foreground = detection.detect_foreground(result["mask"])
