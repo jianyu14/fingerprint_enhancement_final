@@ -1,30 +1,38 @@
 # Reporting - system flowchart for the methodology section.
-"""Draws the system flowchart using standard flowchart symbols.
+"""Draws the system flowchart, and a sub-flowchart for each member module.
 
     python run.py flowchart --out docs
 
-Symbols follow the usual ANSI/ISO convention, and a key is drawn beneath the
+Symbols follow the usual ANSI/ISO convention, and a key is drawn beneath each
 diagram:
 
-    terminator      stadium         start and end points
-    process         rectangle       one operation
-    decision        diamond         a branch, with labelled arrows out
-    input / output  parallelogram   data entering or leaving the system
-    document        wavy-based box  a file the system produces
-    connector       circle          continues at the matching circle
+    terminator          stadium          start and end points
+    process             rectangle        one operation
+    predefined process  rectangle with   a self-contained algorithm defined
+                        side bars        elsewhere
+    decision            diamond          a branch, with labelled arrows out
+    input / output      parallelogram    data entering or leaving the system
+    document            wavy-based box   a file the system produces
+    connector           circle           continues at the matching circle
 
-Two conventions keep it readable. Each block names ONE action in a few words,
-because a block a reader has to stop and study defeats the purpose of a
-flowchart; the detail lives in the number of blocks, not in the text inside
-them. The parameter values are deliberately not written into the boxes - they
-belong in the methodology text, next to the reasoning that justifies them.
+How the detail is divided
+-------------------------
+The four member-owned modules are complex algorithms that run start to finish
+on their own, so in the system chart each is a single PREDEFINED PROCESS
+block. That is what the symbol means: the operation is defined elsewhere, and
+the reader is not asked to follow its internals in order to follow the system.
+Opening them up in the system chart would bury the flow that actually branches
+- input handling, validation, the quality verdict, the two outputs, the loops -
+under three dozen steps that never branch at all.
 
-The four member-owned modules are shown as labelled bands behind the blocks
-they contain, so the module structure is visible without any block having to
-carry a module name.
+Each module then gets its own small sub-flowchart, which is where the internals
+are shown. That is the conventional companion to a predefined process, and it
+lets the methodology chapter introduce the system first and each algorithm
+after.
 
-Generating the diagram rather than drawing it by hand keeps it honest: the
-steps and branches drawn here are the ones the code performs.
+Every block names one action in a few words. Parameter values are deliberately
+not written into the boxes; they belong in the methodology text beside the
+reasoning that justifies them.
 """
 
 import os
@@ -40,21 +48,19 @@ from matplotlib.path import Path                                  # noqa: E402
 
 _EDGE = "#1F2937"
 _TEXT = "#111827"
-_BAND_EDGE = "#94A3B8"
 _FILL = {
     "terminator": "#E5E7EB",
     "process": "#FFFFFF",
+    "predefined": "#DBEAFE",
     "decision": "#FEF3C7",
     "io": "#DCFCE7",
     "document": "#F5D0FE",
     "connector": "#E5E7EB",
 }
-_BAND_FILL = {"M1": "#EFF6FF", "M2": "#F0FDF4", "M3": "#FEFCE8",
-              "M4": "#FDF2F8"}
 
-_W = 3.05            # default block width
-_H = 0.70            # default block height
-_FONT = 7.0
+_W = 3.15            # default block width
+_H = 0.72            # default block height
+_FONT = 7.2
 
 
 # ---------------------------------------------------------------- shapes ---
@@ -71,7 +77,7 @@ def _terminator(axes, x, y, w, h, text):
         boxstyle=f"round,pad=0,rounding_size={h / 2}",
         facecolor=_FILL["terminator"], edgecolor=_EDGE, linewidth=1.0,
         zorder=3))
-    _label(axes, x, y, text, 7.6)
+    _label(axes, x, y, text, 7.8)
 
 
 def _process(axes, x, y, w, h, text):
@@ -79,6 +85,16 @@ def _process(axes, x, y, w, h, text):
                              facecolor=_FILL["process"], edgecolor=_EDGE,
                              linewidth=1.0, zorder=3))
     _label(axes, x, y, text)
+
+
+def _predefined(axes, x, y, w, h, text):
+    axes.add_patch(Rectangle((x - w / 2, y - h / 2), w, h,
+                             facecolor=_FILL["predefined"], edgecolor=_EDGE,
+                             linewidth=1.1, zorder=3))
+    for side in (-1, 1):
+        axes.plot([x + side * (w / 2 - 0.17)] * 2, [y - h / 2, y + h / 2],
+                  color=_EDGE, linewidth=1.1, zorder=4)
+    _label(axes, x, y, text, 7.4)
 
 
 def _decision(axes, x, y, w, h, text):
@@ -119,30 +135,34 @@ def _connector(axes, x, y, w, h, text):
     axes.add_patch(Circle((x, y), max(w, h) / 2,
                           facecolor=_FILL["connector"], edgecolor=_EDGE,
                           linewidth=1.0, zorder=3))
-    _label(axes, x, y, text, 7.6)
+    _label(axes, x, y, text, 7.8)
 
 
 _DRAW = {"terminator": _terminator, "process": _process,
-         "decision": _decision, "io": _io, "document": _document,
-         "connector": _connector}
+         "predefined": _predefined, "decision": _decision, "io": _io,
+         "document": _document, "connector": _connector}
+
+_LEGEND_ALL = [("terminator", "start / end"), ("process", "process"),
+               ("predefined", "predefined process (module)"),
+               ("decision", "decision"), ("io", "input / output"),
+               ("document", "file produced"), ("connector", "connector")]
+_LEGEND_MODULE = [("terminator", "start / end"), ("process", "process"),
+                  ("decision", "decision"), ("io", "input / output")]
+
 
 
 # ------------------------------------------------------------ the diagram ---
 
 class Chart:
-    """Collects blocks, module bands and arrows, then renders them."""
+    """Collects blocks and arrows, then renders them."""
 
     def __init__(self):
         self.nodes = {}
         self.edges = []
-        self.bands = []
 
     def add(self, key, kind, x, y, text, w=_W, h=_H):
         self.nodes[key] = (kind, x, y, w, h, text)
         return key
-
-    def band(self, key, title, members, pad=0.42):
-        self.bands.append((key, title, members, pad))
 
     def link(self, a, b, label=None, style="straight", lane=None):
         """``lane`` is the x a loop route runs along; the chart edge if None."""
@@ -153,37 +173,24 @@ class Chart:
         return {"top": (x, y + h / 2), "bottom": (x, y - h / 2),
                 "left": (x - w / 2, y), "right": (x + w / 2, y)}[side]
 
-    def _draw_bands(self, axes):
-        for key, title, members, pad in self.bands:
-            xs, ys = [], []
-            for name in members:
-                _kind, x, y, w, h, _text = self.nodes[name]
-                xs += [x - w / 2, x + w / 2]
-                ys += [y - h / 2, y + h / 2]
-            left, right = min(xs) - pad, max(xs) + pad
-            bottom, top = min(ys) - pad, max(ys) + pad
-            axes.add_patch(FancyBboxPatch(
-                (left, bottom), right - left, top - bottom,
-                boxstyle="round,pad=0,rounding_size=0.18",
-                facecolor=_BAND_FILL.get(key, "#F8FAFC"),
-                edgecolor=_BAND_EDGE, linewidth=1.0, linestyle=(0, (5, 3)),
-                zorder=1))
-            # The title sits horizontally just above the band. Running it up
-            # the side forced it to shrink to fit the height, which left the
-            # shorter bands illegible.
-            # A white backing keeps the dashed band edges from running
-            # through the title where two bands sit close together.
-            axes.text(left + 0.05, top + 0.20, title, ha="left", va="center",
-                      fontsize=8.0, weight="bold", color="#475569", zorder=5,
-                      bbox=dict(facecolor="white", edgecolor="none",
-                                boxstyle="square,pad=0.22"))
-
     def _arrow(self, axes, a, b, label, style, bounds, lane):
-        if style in ("loop-left", "loop-right"):
-            side = "left" if style == "loop-left" else "right"
-            start, end = self._port(a, side), self._port(b, side)
+        if style == "fork":
+            # Down, across, then down again, so one block can feed two
+            # side by side without the pair appearing to point at each other.
+            start, end = self._port(a, "bottom"), self._port(b, "top")
+            middle = (start[1] + end[1]) / 2.0
+            axes.add_patch(FancyArrowPatch(
+                path=Path([start, (start[0], middle), (end[0], middle), end],
+                          [Path.MOVETO, Path.LINETO, Path.LINETO,
+                           Path.LINETO]),
+                arrowstyle="-|>", mutation_scale=9, linewidth=0.95,
+                color=_EDGE, shrinkA=0, shrinkB=1.5, zorder=2))
+        elif style in ("loop-left", "loop-right", "loop-across"):
+            out_side = "right" if style == "loop-right" else "left"
+            in_side = "right" if style == "loop-across" else out_side
+            start, end = self._port(a, out_side), self._port(b, in_side)
             if lane is None:
-                lane = bounds[0] if side == "left" else bounds[1]
+                lane = bounds[1] if out_side == "right" else bounds[0]
             axes.add_patch(FancyArrowPatch(
                 path=Path([start, (lane, start[1]), (lane, end[1]), end],
                           [Path.MOVETO, Path.LINETO, Path.LINETO,
@@ -221,10 +228,10 @@ class Chart:
             lx, ly, ha = start[0] + 0.13, start[1] + 0.16, "left"
         else:
             lx, ly, ha = start[0] - 0.13, start[1] + 0.16, "right"
-        axes.text(lx, ly, label, fontsize=6.6, color=_TEXT, ha=ha,
+        axes.text(lx, ly, label, fontsize=6.8, color=_TEXT, ha=ha,
                   va="center", weight="bold", zorder=4)
 
-    def render(self, out_path, size, title):
+    def render(self, out_path, size, title, legend=None, subtitle=None):
         figure, axes = plt.subplots(figsize=size)
         axes.set_axis_off()
 
@@ -233,10 +240,9 @@ class Chart:
             xs += [x - w / 2, x + w / 2]
             ys += [y - h / 2, y + h / 2]
         left, right = min(xs) - 1.7, max(xs) + 1.6
-        bottom, top = min(ys) - 1.5, max(ys) + 1.4
+        bottom, top = min(ys) - 1.4, max(ys) + (1.5 if subtitle else 1.2)
         lanes = (left + 0.55, right - 0.50)
 
-        self._draw_bands(axes)
         for _key, (kind, x, y, w, h, text) in self.nodes.items():
             _DRAW[kind](axes, x, y, w, h, text)
         for a, b, label, style, lane in self.edges:
@@ -244,9 +250,16 @@ class Chart:
 
         axes.set_xlim(left, right)
         axes.set_ylim(bottom, top)
-        axes.text((left + right) / 2, top - 0.4, title, ha="center",
-                  va="center", fontsize=13, weight="bold", color=_TEXT)
-        self._legend(axes, left + 0.9, bottom + 0.55)
+        centre = (left + right) / 2
+        axes.text(centre, top - 0.35, title, ha="center", va="center",
+                  fontsize=13, weight="bold", color=_TEXT)
+        if subtitle:
+            axes.text(centre, top - 0.78, subtitle, ha="center", va="center",
+                      fontsize=8.5, color="#475569")
+        # Only key the symbols this diagram actually contains.
+        used = {kind for kind, *_rest in self.nodes.values()}
+        items = [item for item in (legend or _LEGEND_ALL) if item[0] in used]
+        self._legend(axes, left + 0.9, bottom + 0.5, items)
 
         figure.tight_layout()
         figure.savefig(out_path, dpi=200, bbox_inches="tight",
@@ -256,10 +269,7 @@ class Chart:
         plt.close(figure)
         return out_path
 
-    def _legend(self, axes, x, y):
-        items = [("terminator", "start / end"), ("process", "process"),
-                 ("decision", "decision"), ("io", "input / output"),
-                 ("document", "file produced"), ("connector", "connector")]
+    def _legend(self, axes, x, y, items):
         cursor = x
         for kind, caption in items:
             _DRAW[kind](axes, cursor, y, 0.95, 0.32, "")
@@ -268,101 +278,69 @@ class Chart:
             cursor += 0.95 + 0.28 + len(caption) * 0.105
 
 
-# ------------------------------------------------------------------ build ---
+# ------------------------------------------------------- the system chart ---
 
 def build():
-    """The whole system flow, one action per block."""
+    """The system flow. Each module is one predefined-process block."""
     chart = Chart()
-    a, b, c = 0.0, 6.5, 13.0          # column centres
-    gap = 1.06
+    a, b = 0.0, 7.4
+    gap = 1.24
 
     def at(column, index):
         return column, -index * gap
 
-    # --- column A: input, validation, M1 ---------------------------------
-    chart.add("start", "terminator", *at(a, 0), "START", 2.1, 0.62)
+    # --- column A: input, validation, then modules 1 to 3 ----------------
+    chart.add("start", "terminator", *at(a, 0), "START", 2.1, 0.64)
     chart.add("launch", "process", *at(a, 1), "Launch application")
     chart.add("source", "io", *at(a, 2), "Select input source")
-    chart.add("kind", "decision", *at(a, 3.15), "Input\ntype?", 2.5, 1.00)
-    chart.add("read", "io", *at(a, 4.35), "Read image file")
-    chart.add("valid", "decision", *at(a, 5.5), "Valid\nimage?", 2.5, 1.00)
-    chart.add("calib", "process", *at(a, 6.7), "Calibrate image scale")
-
-    chart.add("stream", "process", a + 3.15, -3.15 * gap,
-              "Open video stream", 2.2)
-    chart.add("frame", "io", a + 3.15, -4.35 * gap, "Capture next frame", 2.2)
-    chart.add("error", "io", a - 4.0, -5.5 * gap, "Show error message", 2.4)
-    chart.add("end_err", "terminator", a - 4.0, -6.7 * gap, "END", 2.0, 0.62)
-
-    chart.add("m1a", "process", *at(a, 8.2), "Detect rotation padding")
-    chart.add("m1b", "process", *at(a, 9.2), "Detect impulse pixels")
-    chart.add("m1c", "process", *at(a, 10.2), "Repair those pixels only")
-    chart.add("m1d", "process", *at(a, 11.2), "Remove residual noise")
-    chart.add("m1e", "process", *at(a, 12.2), "Stretch contrast")
-    chart.add("m1f", "process", *at(a, 13.2), "Normalise mean and variance")
-    chart.add("to_b", "connector", *at(a, 14.3), "A", 0.50, 0.50)
-    chart.band("M1", "M1  PREPROCESSING",
-               ["m1a", "m1b", "m1c", "m1d", "m1e", "m1f"])
-
-    # --- column B: M2 and M3 ---------------------------------------------
-    chart.add("from_a", "connector", *at(b, 0.15), "A", 0.50, 0.50)
-    chart.add("m2a", "process", *at(b, 1.6), "Compute image gradients")
-    chart.add("m2b", "process", *at(b, 2.6), "Estimate block orientation")
-    chart.add("m2c", "process", *at(b, 3.6), "Smooth orientation field")
-    chart.band("M2", "M2  ORIENTATION", ["m2a", "m2b", "m2c"])
-
-    chart.add("m3a", "process", *at(b, 5.25), "Take oriented window")
-    chart.add("m3b", "process", *at(b, 6.25), "Measure ridge spacing")
-    chart.add("m3c", "decision", *at(b, 7.5), "Spacing\nvalid?", 2.6, 1.05)
-    chart.add("m3d", "process", *at(b, 8.75), "Mark block invalid")
-    chart.add("m3e", "process", *at(b, 9.9), "Fill in from neighbours")
-    chart.add("m3f", "process", *at(b, 10.9), "Smooth frequency image")
-    chart.band("M3", "M3  RIDGE FREQUENCY",
-               ["m3a", "m3b", "m3c", "m3d", "m3e", "m3f"])
-    chart.add("to_c", "connector", *at(b, 12.0), "B", 0.50, 0.50)
-
-    # --- column C: M4, outputs, delivery ---------------------------------
-    chart.add("from_b", "connector", *at(c, 0.15), "B", 0.50, 0.50)
-    chart.add("m4a", "process", *at(c, 1.6), "Score and threshold blocks")
-    chart.add("m4b", "process", *at(c, 2.6), "Clean and fill the mask")
-    chart.add("m4c", "process", *at(c, 3.6), "Classify the three regions")
-    chart.add("accept", "decision", *at(c, 4.85),
-              "Enough\nrecoverable?", 2.9, 1.10)
-    chart.add("m4d", "process", *at(c, 6.1), "Apply Gabor filter bank")
-    chart.band("M4", "M4  REGION MASK AND FILTERING",
-               ["m4a", "m4b", "m4c", "accept", "m4d"])
-
-    chart.add("reject", "io", c + 4.0, -4.85 * gap, "Report image rejected",
-              2.6)
-    chart.add("out1", "io", c - 1.75, -7.30 * gap,
-              "Enhanced greyscale", 2.55)
-    chart.add("out2", "io", c + 1.75, -7.30 * gap,
-              "Binary ridge map", 2.55)
-    chart.add("detect", "process", *at(c, 8.45), "Detect contour and ridges")
-    chart.add("twin", "decision", *at(c, 9.7),
-              "Reference\ntwin found?", 2.9, 1.10)
-    chart.add("score", "process", c + 4.0, -9.70 * gap,
-              "Score against ground truth", 2.9)
-    chart.add("show", "io", *at(c, 10.95), "Display results and readings")
-    chart.add("adjust", "decision", *at(c, 12.2),
-              "Adjust a\nsetting?", 2.6, 1.05)
-    chart.add("export", "document", *at(c, 13.45), "Save images and report",
+    chart.add("kind", "decision", *at(a, 3.2), "Input\ntype?", 2.5, 1.02)
+    chart.add("read", "io", *at(a, 4.4), "Read image file")
+    chart.add("valid", "decision", *at(a, 5.6), "Valid\nimage?", 2.5, 1.02)
+    chart.add("calib", "process", *at(a, 6.8), "Calibrate image scale")
+    chart.add("m1", "predefined", *at(a, 8.0), "M1  Preprocessing", _W, 0.86)
+    chart.add("m2", "predefined", *at(a, 9.2), "M2  Orientation field",
               _W, 0.86)
-    chart.add("more", "decision", *at(c, 14.7),
-              "More\nimages?", 2.6, 1.05)
-    chart.add("end", "terminator", *at(c, 15.85), "END", 2.1, 0.62)
+    chart.add("m3", "predefined", *at(a, 10.4), "M3  Ridge frequency",
+              _W, 0.86)
+    chart.add("to_b", "connector", *at(a, 11.5), "A", 0.50, 0.50)
 
-    # --- arrows -----------------------------------------------------------
+    chart.add("stream", "process", a + 3.8, -3.2 * gap, "Open video stream",
+              2.4)
+    chart.add("frame", "io", a + 3.8, -4.4 * gap, "Capture next frame", 2.4)
+    chart.add("error", "io", a - 4.1, -5.6 * gap, "Show error message", 2.5)
+    chart.add("end_err", "terminator", a - 4.1, -6.8 * gap, "END", 2.0, 0.64)
+
+    # --- column B: module 4, outputs, delivery ---------------------------
+    chart.add("from_a", "connector", *at(b, 0.15), "A", 0.50, 0.50)
+    chart.add("m4a", "predefined", *at(b, 1.35),
+              "M4a  Region mask", _W, 0.86)
+    chart.add("accept", "decision", *at(b, 2.6),
+              "Enough\nrecoverable?", 2.9, 1.10)
+    chart.add("reject", "io", b + 4.0, -2.6 * gap, "Report image rejected",
+              2.6)
+    chart.add("m4b", "predefined", *at(b, 3.85),
+              "M4b  Gabor filtering", _W, 0.86)
+    chart.add("out1", "io", b - 1.80, -5.05 * gap, "Enhanced greyscale", 2.6)
+    chart.add("out2", "io", b + 1.80, -5.05 * gap, "Binary ridge map", 2.6)
+    chart.add("detect", "process", *at(b, 6.25), "Detect contour and ridges")
+    chart.add("twin", "decision", *at(b, 7.5),
+              "Reference\ntwin found?", 2.9, 1.10)
+    chart.add("score", "process", b + 4.0, -7.5 * gap,
+              "Score against ground truth", 2.9)
+    chart.add("show", "io", *at(b, 8.75), "Display results and readings")
+    chart.add("adjust", "decision", *at(b, 10.0), "Adjust a\nsetting?",
+              2.6, 1.05)
+    chart.add("export", "document", *at(b, 11.25), "Save images and report",
+              _W, 0.88)
+    chart.add("more", "decision", *at(b, 12.5), "More\nimages?", 2.6, 1.05)
+    chart.add("end", "terminator", *at(b, 13.65), "END", 2.1, 0.64)
+
     for pair in (("start", "launch"), ("launch", "source"),
                  ("source", "kind"), ("stream", "frame"), ("read", "valid"),
-                 ("error", "end_err"), ("calib", "m1a"), ("m1a", "m1b"),
-                 ("m1b", "m1c"), ("m1c", "m1d"), ("m1d", "m1e"),
-                 ("m1e", "m1f"), ("m1f", "to_b"), ("from_a", "m2a"),
-                 ("m2a", "m2b"), ("m2b", "m2c"), ("m2c", "m3a"),
-                 ("m3a", "m3b"), ("m3b", "m3c"), ("m3d", "m3e"),
-                 ("m3e", "m3f"), ("m3f", "to_c"), ("from_b", "m4a"),
-                 ("m4a", "m4b"), ("m4b", "m4c"), ("m4c", "accept"),
-                 ("detect", "twin"), ("show", "adjust"), ("export", "more")):
+                 ("error", "end_err"), ("calib", "m1"), ("m1", "m2"),
+                 ("m2", "m3"), ("m3", "to_b"), ("from_a", "m4a"),
+                 ("m4a", "accept"), ("detect", "twin"), ("show", "adjust"),
+                 ("export", "more")):
         chart.link(*pair)
 
     chart.link("kind", "read", "image")
@@ -370,30 +348,155 @@ def build():
     chart.link("frame", "calib", "each frame", "down-left")
     chart.link("valid", "error", "No", "left-down")
     chart.link("valid", "calib", "Yes")
-    chart.link("m3c", "m3d", "No")
-    chart.link("m3c", "m3e", "Yes", "loop-right", lane=b + 2.35)
     chart.link("accept", "reject", "No", "right-left")
-    chart.link("accept", "m4d", "Yes")
-    chart.link("m4d", "out1", None, "down-right")
-    chart.link("m4d", "out2", None, "down-left")
+    chart.link("accept", "m4b", "Yes")
+    chart.link("m4b", "out1", None, "fork")
+    chart.link("m4b", "out2", None, "fork")
     chart.link("out1", "detect", None, "down-left")
     chart.link("out2", "detect", None, "down-right")
     chart.link("twin", "score", "Yes", "right-left")
     chart.link("twin", "show", "No")
     chart.link("score", "show", None, "down-right")
     chart.link("adjust", "export", "No")
-    chart.link("adjust", "m4d", "Yes", "loop-right", lane=c + 2.45)
+    # Changing a setting re-runs the whole pipeline, not only the filtering.
+    chart.link("adjust", "m1", "Yes", "loop-across", lane=b - 2.85)
     chart.link("more", "end", "No")
     chart.link("more", "source", "Yes", "loop-left")
     return chart
 
 
+# ---------------------------------------------------- the module charts ---
+
+# One entry per module. ``steps`` is the straight-through sequence; a decision
+# is written as ("decision", question). ``branch`` sends the No side through
+# an extra block that rejoins the sequence, and ``loop`` sends the Yes side
+# back to an earlier step, which is how the iterative parts are drawn.
+_MODULES = {
+    "m1": {
+        "title": "M1  Preprocessing",
+        "subtitle": "removes the noise without removing ridge detail",
+        "steps": [
+            ("process", "Detect rotation padding"),
+            ("process", "Fill padding with background"),
+            ("process", "Detect impulse pixels"),
+            ("process", "Replace only those pixels"),
+            ("decision", "Impulses\nremain?"),
+            ("process", "Estimate the noise level"),
+            ("process", "Remove residual noise"),
+            ("process", "Stretch the contrast"),
+            ("process", "Normalise mean and variance"),
+        ],
+        "straight_labels": {4: "No"},
+        "loops": [(4, 2, "Yes")],
+        "branches": [],
+    },
+    "m2": {
+        "title": "M2  Orientation field",
+        "subtitle": "the direction the ridges run, block by block",
+        "steps": [
+            ("process", "Compute pixel gradients"),
+            ("process", "Accumulate over each block"),
+            ("process", "Convert to the doubled angle"),
+            ("process", "Low-pass the block field"),
+            ("process", "Recover ridge orientation"),
+            ("process", "Resample to the pixel grid"),
+        ],
+        "straight_labels": {},
+        "loops": [],
+        "branches": [],
+    },
+    "m3": {
+        "title": "M3  Ridge frequency",
+        "subtitle": "how far apart the ridges are, block by block",
+        "steps": [
+            ("process", "Take an oriented window"),
+            ("process", "Average along the ridges"),
+            ("process", "Find the signal peaks"),
+            ("process", "Measure the mean spacing"),
+            ("decision", "Spacing\nvalid?"),
+            ("process", "Fill from valid neighbours"),
+            ("decision", "Any block\nstill invalid?"),
+            ("process", "Smooth the frequency image"),
+        ],
+        "straight_labels": {4: "Yes", 6: "No"},
+        "loops": [(6, 5, "Yes")],
+        "branches": [(4, "No", "Mark the block invalid", 5)],
+    },
+    "m4": {
+        "title": "M4  Region mask and Gabor filtering",
+        "subtitle": "decides where filtering is justified, then filters",
+        "steps": [
+            ("process", "Score each block"),
+            ("process", "Threshold the scores"),
+            ("process", "Clean and fill the mask"),
+            ("process", "Keep the largest region"),
+            ("process", "Classify the three regions"),
+            ("process", "Build the filter bank"),
+            ("process", "Choose a filter per pixel"),
+            ("process", "Convolve the image"),
+            ("process", "Read the response two ways"),
+        ],
+        "straight_labels": {},
+        "loops": [],
+        "branches": [],
+    },
+}
+
+
+def build_module(key):
+    """A sub-flowchart showing the internals of one module."""
+    spec = _MODULES[key]
+    chart = Chart()
+    gap = 1.16
+
+    chart.add("start", "terminator", 0.0, 0.0, "START", 2.0, 0.62)
+    for index, (kind, text) in enumerate(spec["steps"]):
+        if kind == "decision":
+            chart.add(f"s{index}", "decision", 0.0, -(index + 1) * gap, text,
+                      2.7, 1.08)
+        else:
+            chart.add(f"s{index}", "process", 0.0, -(index + 1) * gap, text)
+    last = len(spec["steps"])
+    chart.add("end", "terminator", 0.0, -(last + 1) * gap, "END", 2.0, 0.62)
+
+    # the straight-through sequence
+    names = ["start"] + [f"s{i}" for i in range(last)] + ["end"]
+    for position in range(len(names) - 1):
+        label = spec["straight_labels"].get(position - 1)
+        chart.link(names[position], names[position + 1], label)
+
+    # a No side that does extra work before rejoining
+    for source, label, text, rejoin in spec["branches"]:
+        side = f"b{source}"
+        chart.add(side, "process", 4.0, -(source + 1) * gap, text, 2.9)
+        chart.link(f"s{source}", side, label, "right-left")
+        chart.link(side, f"s{rejoin}", None, "loop-right", lane=6.05)
+
+    # a Yes side that goes back to an earlier step
+    for source, target, label in spec["loops"]:
+        chart.link(f"s{source}", f"s{target}", label, "loop-right", lane=2.35)
+
+    return chart, spec["title"], spec["subtitle"]
+
+
 def write(out_dir="docs"):
-    """Write the flowchart as PNG and SVG into ``out_dir``."""
+    """Write the system flowchart and the four module sub-flowcharts."""
     os.makedirs(out_dir, exist_ok=True)
-    path = build().render(
-        os.path.join(out_dir, "flowchart.png"), size=(16.0, 13.0),
-        title="Fingerprint Enhancement System - system flowchart (Mode B)")
-    print("wrote", path)
-    print("wrote", os.path.splitext(path)[0] + ".svg")
-    return path
+    written = []
+
+    written.append(build().render(
+        os.path.join(out_dir, "flowchart.png"), size=(14.5, 12.0),
+        title="Fingerprint Enhancement System - system flowchart (Mode B)",
+        subtitle="each member module is a predefined process; its internals "
+                 "are shown in its own sub-flowchart"))
+
+    for key in _MODULES:
+        chart, title, subtitle = build_module(key)
+        written.append(chart.render(
+            os.path.join(out_dir, f"flowchart_{key}.png"), size=(8.0, 11.0),
+            title=title, subtitle=subtitle, legend=_LEGEND_MODULE))
+
+    for path in written:
+        print("wrote", path, "and", os.path.basename(
+            os.path.splitext(path)[0] + ".svg"))
+    return written[0]

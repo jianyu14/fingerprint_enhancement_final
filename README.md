@@ -55,7 +55,13 @@ configuration object threaded through every function.
 Stage order follows section 2.2 of the reference paper: normalise, orientation,
 frequency, region mask, filter.
 
-![Pipeline flowchart](fes/docs/flowchart.png)
+![System flowchart](fes/docs/flowchart.png)
+
+Each module is a predefined process in the system chart, because each is a
+self-contained algorithm that runs start to finish on its own; opening them up
+there would bury the flow that actually branches under three dozen steps that
+never do. Their internals are drawn separately, in
+`fes/docs/flowchart_m1.svg` through `flowchart_m4.svg`.
 
 - **M1 `m1_preprocess`** - detects the black padding left by a rotation;
   removes impulse noise with a *switching* median that repairs only the
