@@ -180,6 +180,48 @@ are two readings of the same filter response, so it is evaluated once and
 shared; evaluating it twice, as an earlier version did, cost 20 per cent of
 the total run time for no benefit.
 
+## What the result files contain
+
+Three files in `fes/outputs`, all produced by `run.py evaluate` except the
+last:
+
+| File | Rows | What it is for |
+|---|---|---|
+| `evaluation_summary.csv` | 3 | the headline result table, one row per noise level |
+| `evaluation_per_image.csv` | 120 | the score of every image, so the summary can be checked and the failures found |
+| `table_previous_vs_current.csv` | 27 | this pipeline against the earlier version of itself, on one identical sample |
+
+The summary is the mean of the per-image file grouped by level; nothing else
+is stored, so the two cannot disagree. The per-image file is what makes the
+summary auditable: it shows the spread behind each average, identifies which
+prints fail and why, and demonstrates the sample was not chosen to flatter the
+system. On the current run the ridge F1 ranges from 0.647 to 0.969 with a
+median of 0.912, and 8 of the 120 images fall below 0.80 - all facts the
+summary alone would hide.
+
+Every column is measured against ground truth recovered from the clean twin of
+the image being enhanced, never against the system's own opinion:
+
+| Column | Meaning | Good value |
+|---|---|---|
+| `segmentation_iou` | overlap between the detected print region and the true one | high, 1.0 is perfect |
+| `background_leak` | background wrongly included, as a fraction of print area | low; leaked background becomes invented ridges |
+| `print_cut` | true print wrongly excluded, as a fraction of print area | low; cut print is lost evidence |
+| `ridge_precision` | share of drawn ridges that lie on a true ridge | high; this is the fabrication check |
+| `ridge_recall` | share of true ridges that were recovered | high; this is the lost-detail check |
+| `ridge_f1` | the balance of the two | high; the single headline number |
+| `coverage_error` | enhanced ridge area against true ridge area | near 0; positive means the ridges are drawn thicker than they are |
+| `psnr`, `ssim` | enhanced greyscale against the clean twin, inside the print | higher |
+| `wavelength_px` | measured ridge spacing | ~7-9 px for this capture resolution |
+| `well_defined_pct` | share of the print with intact ridge structure | higher |
+| `print_coverage_pct` | share of the frame identified as print | describes the image, not the quality |
+
+Precision and recall are deliberately measured over different areas: precision
+over the region the system claims to have enhanced, recall over the whole true
+print. Measuring both over the claimed region would let the system raise both
+scores simply by declaring more of the print unrecoverable, which is the one
+way it could cheat this test.
+
 ## Evaluation method
 
 Each altered image has a clean twin in `Real/`. The alterations were measured
