@@ -48,6 +48,43 @@ GOOD = "#22C55E"
 WARN = "#F97316"
 BAD = "#EF4444"
 
+# What each setting does, shown by the "What do these mean?" button. Kept
+# beside the interface that offers them rather than only in the README, so the
+# person changing a value can find out what it changes.
+_SETTING_HELP = {
+    "gabor_kernel":
+        "Width of the Gabor filter window, in pixels. It must be odd, so it "
+        "has a centre pixel, and it must be wide enough to hold at least one "
+        "ridge and its neighbouring valley - which is why the smallest "
+        "offered is 7 and not 3. Larger spans more ridges: steadier on noisy "
+        "prints, but it starts imposing a ridge flow of its own.",
+    "gabor_sigma":
+        "Width of the Gaussian envelope inside that window. Small keeps the "
+        "filter local and faithful; large averages over more of the "
+        "neighbourhood, which resists noise but is more willing to invent a "
+        "ridge where none was.",
+    "block_size":
+        "Side of the square block the orientation and ridge spacing are "
+        "measured over, in pixels. Small follows tight curvature near the "
+        "core but is noisier; large is steadier but smooths that curvature "
+        "away.",
+    "denoise_strength":
+        "Strength of the non-local means filter. At the lowest setting the "
+        "value is chosen automatically from the noise measured in the image, "
+        "which is the default. Raise it to clean a very noisy print at the "
+        "cost of fine detail.",
+    "segment_grow":
+        "How far the detected print outline is pushed outward, in pixels. "
+        "The block measurements lose part of a block at the edge, so a little "
+        "growth recovers the faint periphery; too much lets background in, "
+        "and background gets enhanced into ridges that were never there.",
+    "unrecoverable_amplitude":
+        "How weak the ridge signal may be before an area is declared beyond "
+        "recovery and left blank. Raise it to be stricter and blank more; "
+        "lower it to attempt more, at the risk of drawing ridges on no "
+        "evidence.",
+}
+
 
 class PipelineApp:
     """The application window."""
@@ -185,16 +222,23 @@ class PipelineApp:
                     lambda e: canvas.itemconfigure(window, width=e.width))
         self._bind_wheel(canvas)
 
-        tk.Label(inner, text="INPUT AND THE TWO OUTPUTS", bg=BG, fg=ACCENT,
+        tk.Label(inner, text="INPUT  —  what went in", bg=BG, fg=ACCENT,
                  font=("Segoe UI Semibold", 8)).pack(anchor="w", padx=6,
-                                                     pady=(6, 0))
+                                                     pady=(6, 2))
+        self.input_view = tk.Label(inner, bg=BG)
+        self.input_view.pack(anchor="w", padx=4)
+
+        tk.Label(inner, text="OUTPUT  —  what the system produced",
+                 bg=BG, fg=GOOD, font=("Segoe UI Semibold", 8)).pack(
+                     anchor="w", padx=6, pady=(10, 2))
         tk.Label(inner, text="The enhanced greyscale is the enhancement "
-                 "itself, for matching. The binary ridge map is derived from "
-                 "it, for isolating ridge structures.", bg=BG, fg=MUTE,
-                 font=("Segoe UI", 8), wraplength=740,
+                 "itself, used for matching and for the PSNR and SSIM "
+                 "figures. The binary ridge map is derived from it and "
+                 "isolates the ridge structures.", bg=BG, fg=MUTE,
+                 font=("Segoe UI", 8), wraplength=520,
                  justify="left").pack(anchor="w", padx=6, pady=(0, 3))
-        self.before_after = tk.Label(inner, bg=BG)
-        self.before_after.pack(anchor="w", padx=4)
+        self.output_view = tk.Label(inner, bg=BG)
+        self.output_view.pack(anchor="w", padx=4)
 
         tk.Label(inner, text="THE COMPLETE PROCESS", bg=BG, fg=ACCENT,
                  font=("Segoe UI Semibold", 8)).pack(anchor="w", padx=6,
@@ -241,8 +285,11 @@ class PipelineApp:
         head.pack(fill="x", padx=10, pady=(6, 0))
         tk.Label(head, text="SETTINGS", bg=PANEL, fg=ACCENT,
                  font=("Segoe UI Semibold", 8)).pack(side="left")
-        tk.Label(head, text="the result updates as you drag", bg=PANEL,
-                 fg=MUTE, font=("Segoe UI", 8)).pack(side="left", padx=8)
+        tk.Label(head, text="the result updates as you change a value",
+                 bg=PANEL, fg=MUTE,
+                 font=("Segoe UI", 8)).pack(side="left", padx=8)
+        ttk.Button(head, text="What do these mean?", style="G.TButton",
+                   command=self.explain_settings).pack(side="left", padx=4)
         ttk.Button(head, text="Reset", style="G.TButton",
                    command=self.reset_settings).pack(side="right")
         ttk.Button(head, text="Open output folder", style="G.TButton",
@@ -255,45 +302,79 @@ class PipelineApp:
         grid = tk.Frame(controls, bg=PANEL)
         grid.pack(fill="x", padx=10, pady=(2, 6))
         for index, spec in enumerate(TUNABLE_CONTROLS):
-            self._slider(grid, spec, index // 3, index % 3)
+            self._stepper(grid, spec, index // 3, index % 3)
 
         self.out_label = tk.Label(controls, text="Output: " + self.out_dir,
                                   bg=PANEL, fg=MUTE, font=("Segoe UI", 8))
         self.out_label.pack(anchor="w", padx=10, pady=(0, 6))
 
-    def _slider(self, parent, spec, row, column):
+    def _stepper(self, parent, spec, row, column):
+        """One setting, adjusted by a minus and a plus button.
+
+        Stepping beats dragging here: every one of these settings moves in
+        defined increments - the Gabor kernel must stay odd, the block size
+        moves in eights - and a slider cannot express that, nor can it be set
+        to an exact value reliably.
+        """
         attribute, label, low, high, step, is_int = spec
         holder = tk.Frame(parent, bg=PANEL)
-        holder.grid(row=row, column=column, sticky="ew", padx=6, pady=1)
+        holder.grid(row=row, column=column, sticky="ew", padx=6, pady=2)
         parent.grid_columnconfigure(column, weight=1)
 
         tk.Label(holder, text=label, bg=PANEL, fg=MUTE, font=("Segoe UI", 8),
-                 width=17, anchor="w").pack(side="left")
-        value = getattr(self._tunables, attribute)
-        variable = tk.DoubleVar(value=float(low if value is None else value))
-        readout = tk.Label(holder, text="auto" if value is None else f"{value:g}",
-                           bg=PANEL, fg=INK, font=("Consolas", 8), width=5)
-        readout.pack(side="right")
+                 width=18, anchor="w").pack(side="left")
 
-        def changed(_value=None):
-            snapped = max(low, min(high, round(variable.get() / step) * step))
+        readout = tk.Label(holder, bg=PANEL2, fg=INK, font=("Consolas", 9),
+                           width=6, anchor="center")
+
+        def snap(value):
+            """Clamp to the range and tidy floating-point drift.
+
+            The value is NOT re-snapped to a multiple of the step. Every range
+            starts on its own grid, so stepping from a valid value stays
+            valid, and re-snapping fought the odd-kernel rule: rounding 15 to
+            the nearest multiple of two gave 16, which the rule then pushed to
+            17, so the odd sizes in between were unreachable and the top of
+            the range could not be left.
+            """
+            value = max(low, min(high, value))
             if is_int:
-                snapped = int(snapped)
-                if attribute == "gabor_kernel" and snapped % 2 == 0:
-                    snapped += 1        # the kernel needs a centre pixel
-            # Zero denoising means "decide from the image", the default.
-            stored = None if (attribute == "denoise_strength"
-                              and snapped <= 0) else snapped
+                value = int(round(value))
+                if attribute == "gabor_kernel" and value % 2 == 0:
+                    value -= 1          # the kernel needs a centre pixel
+            else:
+                value = round(value, 3)
+            return max(low, min(high, value))
+
+        def show(stored):
             readout.config(text="auto" if stored is None else f"{stored:g}")
+            minus.config(state=("disabled" if stored is not None
+                                and stored <= low else "normal"))
+            plus.config(state=("disabled" if stored is not None
+                               and stored >= high else "normal"))
+
+        def nudge(direction):
+            current = getattr(self._tunables, attribute)
+            base = low if current is None else current
+            stored = snap(base + direction * step)
+            # Zero denoising means "decide from the image", the default.
+            if attribute == "denoise_strength" and stored <= low:
+                stored = None
+            show(stored)
             if getattr(self._tunables, attribute) != stored:
                 self._tunables = self._tunables.replace(**{attribute: stored})
                 self._schedule_rerun()
 
-        scale = ttk.Scale(holder, from_=low, to=high, variable=variable,
-                          orient="horizontal", style="W.Horizontal.TScale",
-                          command=changed)
-        scale.pack(side="left", fill="x", expand=True, padx=6)
-        self._sliders[attribute] = (variable, readout, spec)
+        minus = ttk.Button(holder, text="−", width=2, style="G.TButton",
+                           command=lambda: nudge(-1))
+        plus = ttk.Button(holder, text="+", width=2, style="G.TButton",
+                          command=lambda: nudge(+1))
+        plus.pack(side="right", padx=(3, 0))
+        readout.pack(side="right", padx=3, ipady=1)
+        minus.pack(side="right")
+
+        show(getattr(self._tunables, attribute))
+        self._sliders[attribute] = (show, spec)
 
     def _tab_detection(self):
         tab = tk.Frame(self.tabs, bg=BG)
@@ -572,8 +653,12 @@ class PipelineApp:
                             "the enhancement, for matching", size),
             self._captioned(result["binary"], "BINARY RIDGE MAP",
                             "ridges isolated, for features", size)]
-        grid = self._rows([top, bottom])
-        self._show(self.before_after, grid, (grid.shape[1], grid.shape[0]))
+        top_band = np.hstack(top)
+        bottom_band = np.hstack(bottom)
+        self._show(self.input_view, top_band,
+                   (top_band.shape[1], top_band.shape[0]))
+        self._show(self.output_view, bottom_band,
+                   (bottom_band.shape[1], bottom_band.shape[0]))
 
         # The faithfulness check belongs in the application, not only in the
         # exported report; it was appearing in the PDF alone.
@@ -745,12 +830,40 @@ class PipelineApp:
             subprocess.Popen(["open" if sys.platform == "darwin"
                               else "xdg-open", self.out_dir])
 
+    def explain_settings(self):
+        """Describe every setting: what it does, its range, and its default."""
+        lines = ["Each setting changes a decision the method makes. The "
+                 "defaults are the values used for the reported results.", ""]
+        for attribute, label, low, high, step, is_int in TUNABLE_CONTROLS:
+            default = getattr(DEFAULT_CONFIG.tunables, attribute)
+            shown = "automatic" if default is None else f"{default:g}"
+            lines.append(f"{label.upper()}")
+            lines.append(f"    range {low:g} to {high:g},  step {step:g},  "
+                         f"default {shown}")
+            for piece in self._wrap_help(_SETTING_HELP[attribute], 68):
+                lines.append(f"    {piece}")
+            lines.append("")
+        messagebox.showinfo("What the settings mean", "\n".join(lines))
+
+    @staticmethod
+    def _wrap_help(text, width):
+        """Wrap help text, since the message box does not wrap it itself."""
+        words, lines, current = text.split(), [], ""
+        for word in words:
+            candidate = f"{current} {word}".strip()
+            if len(candidate) > width and current:
+                lines.append(current)
+                current = word
+            else:
+                current = candidate
+        if current:
+            lines.append(current)
+        return lines
+
     def reset_settings(self):
         self._tunables = DEFAULT_CONFIG.tunables
-        for attribute, (variable, readout, spec) in self._sliders.items():
-            value = getattr(self._tunables, attribute)
-            variable.set(float(spec[2] if value is None else value))
-            readout.config(text="auto" if value is None else f"{value:g}")
+        for attribute, (show, _spec) in self._sliders.items():
+            show(getattr(self._tunables, attribute))
         self.status.set("Settings reset to the documented defaults.")
         self._schedule_rerun()
 
