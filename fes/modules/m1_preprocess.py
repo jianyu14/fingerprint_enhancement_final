@@ -7,31 +7,28 @@ Cleans the raw input and standardises its intensity so that the later stages
 
 Design rationale
 ----------------
-The degradation present in this dataset was measured before this module was
-written, rather than assumed:
-
-    Simple  additive Gaussian noise, sigma ~11 grey levels, plus light
-            salt-and-pepper; no geometric change.
-    Medium  the same noise plus a 5 degree rotation, which leaves black
-            padding wedges in the image corners.
-    Hard    dense pepper noise pinned at grey level 0 (~11 per cent of
-            pixels) plus a 10 degree rotation.
+The FVC databases are live-scan captures, so their degradation is whatever the
+sensor and the finger produced: sensor noise and speckle, dry or wet contact
+giving broken or smeared ridges, uneven pressure, and residue from a previous
+impression. Nothing is added synthetically, here or anywhere in the system.
 
 Two consequences drive the design:
 
-1.  A blanket median filter is the wrong tool. The measured ridge wavelength
-    is 7-9 px, so a ridge is roughly 4 px wide; a 5x5 median (let alone two
-    passes of one) attacks structure at exactly ridge scale and is a major
-    cause of lost ridge detail. Instead a *switching* median is used:
-    corrupted pixels are detected first and only those pixels are replaced,
-    so genuine ridge texture is left untouched.
+1.  A blanket median filter is the wrong tool. At 500 dpi the ridge period is
+    roughly 8-10 px, so a ridge is about 4-5 px wide; a 5x5 median attacks
+    structure at exactly ridge scale and is a major cause of lost ridge
+    detail. Instead a *switching* median is used: corrupted pixels are
+    detected first and only those pixels are replaced, so genuine ridge
+    texture is left untouched.
 
-2.  The black rotation padding must be identified and excluded. It is a step
-    edge of roughly 200 grey levels; if it reaches the Gabor stage the filter
-    rings along it and produces a false straight "ridge" down the border.
+2.  Uniform dark or blank borders must be identified and excluded. Some
+    captures carry a dead margin where the sensor recorded nothing, and it is
+    a step edge of a hundred grey levels or more; if it reaches the Gabor
+    stage the filter rings along it and produces a false straight "ridge"
+    down the border.
 
 Steps:
-    1. padding detection      - locate the black rotation wedges
+    1. border detection       - locate dead sensor margins
     2. switching median       - remove impulse noise, keep ridge detail
     3. non-local means        - remove residual Gaussian noise, strength set
                                 from a measured noise estimate
@@ -47,7 +44,7 @@ import cv2
 import numpy as np
 
 # Impulse noise in this dataset sits at the extremes of the grey range.
-_DARK_IMPULSE = 8         # pepper level (measured: exactly 0 on Hard images)
+_DARK_IMPULSE = 8         # pepper level: impulses saturate at black
 _BRIGHT_IMPULSE = 247     # salt level
 # A pixel is also treated as impulse if it deviates from its local median by
 # more than this, which catches impulses that are not fully saturated.
@@ -59,21 +56,21 @@ _TARGET_VAR = 100.0
 
 
 def padding_mask(image, level=_DARK_IMPULSE, min_area_frac=0.001):
-    """Locate the black padding introduced by rotating the image.
+    """Locate dead border regions where the sensor recorded nothing.
 
-    The padding is distinguishable from pepper noise by its geometry rather
-    than its intensity: both sit at grey level 0, but the padding forms large
-    regions that touch the image border, whereas pepper noise forms many tiny
-    isolated blobs. Connected-component analysis separates the two.
+    Such a margin is distinguishable from speckle by its geometry rather than
+    its intensity: both sit near grey level 0, but a dead margin forms a large
+    region touching the image border, whereas speckle forms many tiny isolated
+    blobs. Connected-component analysis separates the two.
 
     Returns a uint8 mask in which 255 marks padding.
     """
     h, w = image.shape
     dark = (image <= level).astype(np.uint8)
     # Pepper noise sits at the same grey level as the wedge, so it must be
-    # removed before the components are labelled. On a Hard image the pepper is
-    # dense enough that closing first would bridge the dots into one giant
-    # component spanning the print. Opening removes the dots, because they are
+    # removed before the components are labelled. Where speckle is dense,
+    # closing first would bridge the dots into one giant component spanning
+    # the print. Opening removes the dots, because they are
     # only a few pixels across, and the solid wedge survives it; closing
     # afterwards then fills the pepper-sized holes inside the wedge itself.
     element = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
@@ -88,8 +85,8 @@ def padding_mask(image, level=_DARK_IMPULSE, min_area_frac=0.001):
             continue                       # too small: this is pepper noise
         if x == 0 or y == 0 or x + bw >= w or y + bh >= h:
             pad[labels == i] = 255         # touches the border: this is padding
-    # Grow slightly, because the interpolation ramp at the wedge edge is not
-    # fully black and must be excluded too.
+    # Grow slightly, because the ramp at the margin edge is not fully black
+    # and must be excluded too.
     return cv2.dilate(
         pad, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
 

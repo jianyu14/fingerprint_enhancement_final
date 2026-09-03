@@ -80,7 +80,7 @@ def _heading(figure, text, subtitle=None, y=0.955):
                     color=_MUTED)
 
 
-def _readings(result, scores=None):
+def _readings(result, measured=None):
     """The values a reader should be able to interpret without the code."""
     stats = result["region_stats"]
     pixel_mm = result.get("calibration", {}).get("pixel_size_mm")
@@ -114,21 +114,21 @@ def _readings(result, scores=None):
          f"the paper rejects below {stats['rejection_threshold']:.0f}% "
          "recoverable"),
     ]
-    if scores:
-        rows += [
-            ("Ridge precision", f"{scores['ridge_precision']:.3f}",
-             "share of enhanced ridges that are genuine"),
-            ("Ridge recall", f"{scores['ridge_recall']:.3f}",
-             "share of genuine ridges recovered"),
-            ("Ridge F1", f"{scores['ridge_f1']:.3f}",
-             "the balance of precision and recall"),
-            ("Segmentation IoU", f"{scores['segmentation_iou']:.3f}",
-             "agreement with the true print outline"),
-            ("PSNR", f"{scores.get('psnr', float('nan')):.2f} dB",
-             "enhanced greyscale against the clean reference"),
-            ("SSIM", f"{scores.get('ssim', float('nan')):.3f}",
-             "structural similarity to the clean reference"),
-        ]
+    if measured:
+        # No-reference quality, the same image before and after. An FVC
+        # capture has no clean counterpart, so no full-reference measure is
+        # available or reported anywhere in this system.
+        from ..evaluation import quality
+        described = quality.describe()
+        for name in quality.METRICS:
+            label, direction = described[name]
+            digits = 1 if name.endswith("_pct") else 3
+            rows.append((
+                label.split(" (")[0],
+                f"{measured[f'{name}_before']:.{digits}f} -> "
+                f"{measured[f'{name}_after']:.{digits}f}",
+                f"{direction}; change "
+                f"{measured[f'{name}_delta']:+.{digits}f}"))
     return rows
 
 
@@ -146,33 +146,29 @@ def _table(figure, rows, top=0.62, left=0.08):
 
 # --------------------------------------------------------------- pages ---
 
-def _page_summary(pdf, result, name, scores, reference=None):
+def _page_summary(pdf, result, name, measured=None):
     """Input beside the result, then the readings."""
     figure = plt.figure(figsize=_A4_PORTRAIT)
     _heading(figure, "Fingerprint Enhancement Report",
              f"{name}   ·   "
              + datetime.now().strftime("%d %B %Y, %H:%M"))
 
-    # Laid out as the application lays it out: the input beside the clean
-    # reference, and the two outputs beneath that pair.
-    top_row = [(result["input"], "Input")]
-    if reference is not None:
-        top_row.append((reference, "Clean reference"))
-    rows = [top_row,
-            [(result["enhanced"], "Enhanced (greyscale)"),
-             (result["binary"], "Binary ridge map")]]
-    for row_index, row in enumerate(rows):
-        for index, (image, title) in enumerate(row):
-            axes = figure.add_axes([0.10 + index * 0.42,
-                                    0.70 - row_index * 0.235, 0.36, 0.185])
-            _show(axes, image, title)
+    # Laid out as the application lays it out: the capture on the left, the
+    # two outputs beside and beneath it.
+    panels = [(result["input"], "Input"),
+              (result["enhanced"], "Enhanced (greyscale)"),
+              (result["binary"], "Binary ridge map")]
+    for index, (image, title) in enumerate(panels):
+        axes = figure.add_axes([0.07 + index * 0.30, 0.66, 0.26, 0.185])
+        _show(axes, image, title)
 
-    if reference is not None:
-        figure.text(0.5, 0.455,
-                    "The clean reference is what the result is measured "
-                    "against. It is never used to produce the result.",
-                    ha="center", fontsize=8, color=_MUTED)
-    _table(figure, _readings(result, scores), top=0.415)
+    figure.text(0.5, 0.625,
+                "Quality is reported with no-reference measures, computed on "
+                "this image before and after enhancement.\n"
+                "The capture has no clean counterpart, so PSNR, SSIM and MSE "
+                "do not apply.",
+                ha="center", fontsize=8, color=_MUTED)
+    _table(figure, _readings(result, measured), top=0.575)
 
     pdf.savefig(figure)
     plt.close(figure)
@@ -251,7 +247,7 @@ def _page_regions(pdf, result, name):
     plt.close(figure)
 
 
-def _page_validation(pdf, result, overlay, agreement, scores):
+def _page_validation(pdf, result, overlay, agreement):
     """Evidence that the ridges drawn are the ridges that were there."""
     figure = plt.figure(figsize=_A4_PORTRAIT)
     _heading(figure, "Is the result faithful?",
@@ -263,14 +259,9 @@ def _page_validation(pdf, result, overlay, agreement, scores):
           "red: no support in the image")
 
     lines = [f"{agreement:.0f}% of the enhanced ridge pixels are supported "
-             "by a ridge in the input."]
-    if scores:
-        lines += [
-            f"Against the clean reference twin: precision "
-            f"{scores['ridge_precision']:.3f}, recall "
-            f"{scores['ridge_recall']:.3f}, F1 {scores['ridge_f1']:.3f}.",
-            "Precision is the share of drawn ridges that are genuine; "
-            "recall is the share of genuine ridges recovered."]
+             "by a ridge in the input.",
+             "This check needs no reference image: the enhanced ridges are "
+             "compared against the ridges visible in the capture itself."]
     lines.append("A high score here is what distinguishes restoring ridge "
                  "structure from inventing it.")
     y = 0.34
@@ -316,17 +307,17 @@ def _page_method(pdf, result):
 # ----------------------------------------------------------------- API ---
 
 def export_single(result, name, out_path, overlay=None, agreement=None,
-                  scores=None, reference=None):
+                  measured=None):
     """Write the full report for one enhanced image. Returns the path."""
     directory = os.path.dirname(os.path.abspath(out_path))
     if directory:
         os.makedirs(directory, exist_ok=True)
     with PdfPages(out_path) as pdf:
-        _page_summary(pdf, result, name, scores, reference)
+        _page_summary(pdf, result, name, measured)
         _page_process(pdf, result, name)
         _page_regions(pdf, result, name)
         if overlay is not None:
-            _page_validation(pdf, result, overlay, agreement or 0.0, scores)
+            _page_validation(pdf, result, overlay, agreement or 0.0)
         _page_method(pdf, result)
     return out_path
 

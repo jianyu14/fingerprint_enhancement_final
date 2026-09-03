@@ -20,8 +20,8 @@ normalise, orientation, frequency, region mask, filter. The region mask comes
 block is recoverable - the shape of its x-signature and the coherence of its
 orientation - are by-products of those two stages. An earlier version of this
 pipeline segmented first, using raw block variance, which cannot distinguish
-dense impulse noise from ridge texture and therefore classified the entire
-Hard-level background as print.
+dense speckle from ridge texture and therefore classified whole noisy
+backgrounds as print.
 
 Reference:
     L. Hong, Y. Wan and A. Jain, "Fingerprint image enhancement: Algorithm and
@@ -44,9 +44,8 @@ def run_file(path, cfg=None, want_stages=False):
     """Read an image from disk, calibrate it, and run the pipeline.
 
     This is the single path from a file to a result. The application, the
-    command line, the video processing and the evaluation all call it, so the
-    read-calibrate-enhance sequence is defined once; it was previously
-    repeated, with small differences, in four places.
+    command line and the evaluation all call it, so the read-calibrate-enhance
+    sequence is defined once rather than repeated with small differences.
 
     The calibration metadata is attached to the result so that the dashboard
     and the report can express measurements in millimetres.

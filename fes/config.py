@@ -18,12 +18,16 @@ from dataclasses import dataclass, field
 class CalibrationConfig:
     """Shared Core Requirement 2 - Image Calibration."""
 
-    # Common grid, as (width, height). The captures in this dataset are
-    # 300 x 400, so this grid is lossless for them while still normalising any
-    # differently sized input onto one comparable scale. Scaling is uniform
-    # and the shorter side is padded, so aspect ratio is preserved.
-    target_size: tuple = (300, 400)
-    sensor_dpi: int = 500             # capture resolution of the source data
+    # Common grid, as (width, height). The FVC databases differ in size -
+    # FVC2004 DB1 is 640 x 480, DB2 328 x 364, DB3 300 x 480, DB4 288 x 384 -
+    # so a common grid is what makes measurements comparable across them. It
+    # is sized to the largest, and scaling is uniform with the shorter side
+    # padded, so no image is enlarged and none is distorted.
+    target_size: tuple = (640, 480)
+    # Nominal capture resolution. The true value per database comes from
+    # fes.shared.dataset.capture_dpi, which knows that FVC2004 DB3 is 512 dpi
+    # while the others are 500; this is the fallback for anything else.
+    sensor_dpi: int = 500
 
 
 @dataclass(frozen=True)

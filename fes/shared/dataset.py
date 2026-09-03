@@ -1,47 +1,75 @@
-# Shared component: dataset loading and clean-reference lookup.
-"""Reads fingerprint images and locates the clean twin of an altered image.
+# Shared component: FVC fingerprint database loading.
+"""Reads fingerprint images from the FVC databases.
 
-Directory layout:
+Source
+------
+The Fingerprint Verification Competition databases (FVC2000, FVC2002 and
+FVC2004 - there is no FVC2001 or FVC2003) are the standard public benchmark
+for fingerprint algorithms. Each competition published four databases, and
+each database has a set A of 800 images and a freely distributed set B of 80
+images from ten subjects, eight impressions each.
 
-    <root>/Real/<person>_<impression>.bmp                 clean reference
-    <root>/Altered/Simple/<person>_<impression>_simple.bmp
-    <root>/Altered/Medium/<person>_<impression>_medium.bmp
-    <root>/Altered/Hard/<person>_<impression>_hard.bmp
+    <root>/<database>/<subject>_<impression>.tif
 
-Each altered image is a degraded copy of its clean twin: Simple adds Gaussian
-noise, Medium adds noise and a 5 degree rotation, Hard adds dense impulse
-noise and a 10 degree rotation. The ridge structure is not removed, only
-obscured, which is why classical enhancement is the right tool here.
+for example ``FVC2004/DB1_B/101_1.tif`` through ``110_8.tif``.
 
-Being able to find the clean twin matters to the system and not only to the
-evaluation: when a twin is available the interface can score the enhancement
-against the true ridge structure instead of merely against the noisy input.
+These are real captures from live-scan sensors. They carry the degradations
+that occur in practice - dry and wet fingers, partial contact, uneven
+pressure, sensor noise and residue - rather than degradations added
+afterwards. Nothing in this module synthesises noise, and nothing in the
+system does.
 
-The dataset is never modified; nothing is written back.
+What this means for evaluation
+------------------------------
+There is NO clean reference image for an FVC capture. Each image is simply
+what the sensor recorded, so there is no undegraded counterpart to compare an
+enhanced result against. Full-reference measures - PSNR, SSIM, MSE, and any
+score computed against a ground-truth mask or ridge map - are therefore not
+applicable and are not implemented anywhere in this system. Quality is
+measured with no-reference metrics instead; see ``fes.evaluation.quality``.
+
+FVC also publishes no difficulty labels. Images are not marked easy, medium or
+hard, and this module does not invent such labels. Where a grouping by quality
+is needed it is derived from a measured score; see
+``fes.evaluation.experiments.rank_by_quality``.
 """
 
 import os
 import re
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 import cv2
 import numpy as np
 
-LEVELS = ("Simple", "Medium", "Hard")
+# FVC set-B images are named <subject>_<impression>, subjects 101-110 and
+# impressions 1-8, stored as 8-bit greyscale TIFF.
+_IMAGE = re.compile(r"^(?P<subject>\d+)_(?P<impression>\d+)\.tif{1,2}$", re.I)
 
-_REAL = re.compile(r"^(?P<person>person\d+)_(?P<impression>\d+)\.bmp$", re.I)
-_ALTERED = re.compile(
-    r"^(?P<person>person\d+)_(?P<impression>\d+)"
-    r"_(?P<level>simple|medium|hard)\.bmp$", re.I)
+# A database folder is conventionally named DB<n>_<set>, e.g. DB1_B.
+_DATABASE = re.compile(r"^DB(?P<index>\d+)_(?P<set>[AB])$", re.I)
 
-# person15 onward are the untouched, much smaller source images carrying
-# structural damage (obliteration, central rotation, Z-cut). That is a
-# different problem from noise degradation and is outside the stated scope.
-NOISE_DEGRADED_MAX_PERSON = 14
+IMAGE_EXTENSIONS = (".tif", ".tiff", ".bmp", ".png", ".jpg", ".jpeg")
+
+# Capture resolution of each FVC2004 database, from the competition's own
+# published description. DB3 was captured with a thermal sweeping sensor at
+# 512 dpi; the others are 500 dpi. DB4 is synthetic, generated with SFinGe,
+# and is flagged so a run using it can say so.
+DATABASE_INFO = {
+    "DB1_B": {"dpi": 500, "sensor": "optical", "synthetic": False},
+    "DB2_B": {"dpi": 500, "sensor": "optical", "synthetic": False},
+    "DB3_B": {"dpi": 512, "sensor": "thermal sweeping", "synthetic": False},
+    "DB4_B": {"dpi": 500, "sensor": "synthetic (SFinGe)", "synthetic": True},
+}
+DEFAULT_DPI = 500
 
 
 def read_raw(path: str) -> np.ndarray:
-    """Read any image file as 8-bit greyscale."""
+    """Read an image file as 8-bit greyscale.
+
+    FVC images are already single-channel 8-bit TIFF, but reading through
+    ``IMREAD_GRAYSCALE`` keeps the loader usable for any other greyscale
+    format a user might select from the interface.
+    """
     image = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
     if image is None:
         raise FileNotFoundError(f"Cannot read image: {path}")
@@ -49,66 +77,103 @@ def read_raw(path: str) -> np.ndarray:
 
 
 def parse_image_name(path: str) -> dict:
-    """Identify an image from its file name.
+    """Identify an FVC image from its file name.
 
-    Returns {person, impression, level, kind} where kind is 'altered' or
-    'real', or an empty dictionary if the name matches neither pattern.
+    Returns {subject, impression, database} where the database is the name of
+    the containing folder, or an empty dictionary if the name does not follow
+    the FVC convention.
     """
-    name = os.path.basename(path)
-    match = _ALTERED.match(name)
-    if match:
-        return {"person": match.group("person").lower(),
-                "impression": match.group("impression"),
-                "level": match.group("level").capitalize(),
-                "kind": "altered"}
-    match = _REAL.match(name)
-    if match:
-        return {"person": match.group("person").lower(),
-                "impression": match.group("impression"),
-                "level": "Real", "kind": "real"}
-    return {}
-
-
-def is_in_scope(path: str) -> bool:
-    """Whether an image falls inside the noise-degraded scope of the system."""
-    match = re.search(r"person(\d+)", os.path.basename(path), re.I)
+    match = _IMAGE.match(os.path.basename(path))
     if not match:
-        return True                    # an image from outside the dataset
-    return int(match.group(1)) <= NOISE_DEGRADED_MAX_PERSON
+        return {}
+    return {
+        "subject": match.group("subject"),
+        "impression": match.group("impression"),
+        "database": os.path.basename(os.path.dirname(os.path.abspath(path))),
+    }
 
 
-def _index_real(root: str) -> Dict[str, str]:
-    """Map 'person_impression' to the path of the clean reference image."""
-    folder = os.path.join(root, "Real")
-    index = {}
-    if not os.path.isdir(folder):
-        return index
-    for name in os.listdir(folder):
-        match = _REAL.match(name)
-        if match:
-            key = f"{match.group('person').lower()}_{match.group('impression')}"
-            index[key] = os.path.join(folder, name)
-    return index
+def database_of(path: str) -> str:
+    """Name of the database folder an image belongs to."""
+    return parse_image_name(path).get("database", "")
 
 
-def find_reference_for(image_path: str, root: str = None) -> Optional[str]:
-    """Locate the clean twin of an altered image.
+def capture_dpi(path_or_database: str) -> int:
+    """Capture resolution in dots per inch for an image or database name.
 
-    The dataset root is inferred from the altered image's own location when it
-    is not supplied, so the interface can find the twin from a single chosen
-    file. Returns None when no twin exists.
+    The value matters because the valid ridge-frequency range is defined per
+    resolution, so a 512 dpi database is not interchangeable with a 500 dpi
+    one without being accounted for.
     """
-    info = parse_image_name(image_path)
-    if not info or info["kind"] != "altered":
-        return None
-    key = f"{info['person']}_{info['impression']}"
+    name = os.path.basename(str(path_or_database).rstrip("/\\"))
+    if _IMAGE.match(name):
+        name = database_of(path_or_database)
+    return DATABASE_INFO.get(name.upper(), {}).get("dpi", DEFAULT_DPI)
 
-    candidates = [root] if root else []
-    # .../Altered/<Level>/file.bmp: the root is two directories up.
-    level_dir = os.path.dirname(image_path)
-    candidates.append(os.path.dirname(os.path.dirname(level_dir)))
 
-    for candidate in candidates:
-        if candidate and key in _index_real(candidate):
-            return _index_real(candidate)[key]
-    return None
+def describe_database(name: str) -> str:
+    """One-line description of a database, for the interface and reports."""
+    info = DATABASE_INFO.get(name.upper())
+    if not info:
+        return name
+    tag = " (synthetically generated)" if info["synthetic"] else ""
+    return f"{name}: {info['sensor']} sensor, {info['dpi']} dpi{tag}"
+
+
+def list_databases(root: str) -> List[str]:
+    """Database folder names directly under ``root``, in order.
+
+    A folder counts as a database if it matches the DB<n>_<set> convention or
+    simply contains images, so a user's own folder of captures also works.
+    """
+    if not os.path.isdir(root):
+        return []
+    found = []
+    for name in sorted(os.listdir(root)):
+        path = os.path.join(root, name)
+        if not os.path.isdir(path):
+            continue
+        if _DATABASE.match(name) or list_images(path):
+            found.append(name)
+    return found
+
+
+def list_images(folder: str) -> List[str]:
+    """Every image in one folder, sorted by subject then impression.
+
+    Sorting is numeric rather than lexical, so impression 10 follows 9 rather
+    than 1, should a database ever carry more than nine impressions.
+    """
+    if not os.path.isdir(folder):
+        return []
+    entries = []
+    for name in os.listdir(folder):
+        if not name.lower().endswith(IMAGE_EXTENSIONS):
+            continue
+        match = _IMAGE.match(name)
+        key = ((int(match.group("subject")), int(match.group("impression")))
+               if match else (10 ** 9, name))
+        entries.append((key, os.path.join(folder, name)))
+    return [path for _key, path in sorted(entries, key=lambda e: e[0])]
+
+
+def collect(root: str, databases: Optional[List[str]] = None) -> List[str]:
+    """Every image across the requested databases under ``root``.
+
+    ``root`` may be a single database folder or a parent holding several, so
+    both a whole FVC year and one database can be pointed at directly.
+    """
+    if os.path.isdir(root) and list_images(root) and not list_databases(root):
+        return list_images(root)                 # root is itself a database
+
+    wanted = databases or list_databases(root)
+    paths = []
+    for name in wanted:
+        paths.extend(list_images(os.path.join(root, name)))
+    return paths
+
+
+def summarise(root: str) -> Dict[str, int]:
+    """Image count per database, for reporting what a run covered."""
+    return {name: len(list_images(os.path.join(root, name)))
+            for name in list_databases(root)}

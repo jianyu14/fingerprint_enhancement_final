@@ -9,10 +9,9 @@ Three parts:
     block features that describe ridge structure rather than raw contrast:
     the x-signature amplitude from stage 3 together with the block mean
     intensity. Raw block standard deviation, used by the previous
-    implementation, fails on the Hard level because dense impulse noise raises
-    the standard deviation of the background to the same level as the print -
-    measured mask coverage was 100 per cent on every Hard image tested, so the
-    background was being enhanced into fabricated ridges. The amplitude
+    implementation, fails where speckle is dense because it raises the standard
+    deviation of the background to the same level as the print, so the
+    background is enhanced into fabricated ridges. The amplitude
     feature does not have that failure mode: noise has no periodic structure,
     so its x-signature has no consistent peak-to-valley swing.
 
@@ -107,12 +106,13 @@ def segment(image, amplitude_blocks, valid, block=16,
     periodic ridge structure but not to noise, with a darkness term, since the
     print is inked and the background is paper. Otsu's method then splits the
     score distribution, so the decision adapts to each image instead of relying
-    on a fixed threshold that cannot suit both a faint Simple print and a
-    heavily degraded Hard one.
+    on a fixed threshold that cannot suit both a faint dry capture and a
+    heavily inked one.
 
     Orientation coherence was tried as a third feature and measurably harmed
     the result - mean intersection over union fell from 0.909 to 0.889, and on
-    the Hard level from 0.913 to 0.875. In a smooth background the structure
+    on the noisiest captures from 0.913 to 0.875. In a smooth background the
+    structure
     tensor has almost no energy, so its coherence ratio is numerically
     unstable and can run high on noise, which pulls background blocks into the
     print. The feature was therefore dropped from the segmentation score; it

@@ -1,18 +1,25 @@
 # Fingerprint Enhancement System (Mode B)
 
-An end-to-end system that restores ridge clarity in noise-degraded fingerprint
+An end-to-end system that restores ridge clarity in degraded fingerprint
 images, built on the orientation-field and ridge-frequency Gabor method of
 Hong, Wan and Jain (1998). Four member-owned modules are integrated into one
 working application with a desktop interface, batch processing, PDF reporting
-and a measured evaluation against ground truth.
+and a measured no-reference quality evaluation.
+
+The system is evaluated on the **FVC** fingerprint databases (FVC2000,
+FVC2002, FVC2004 - there is no FVC2001 or FVC2003). These are real live-scan
+captures, so no image has a clean counterpart and **no full-reference metric
+is used anywhere**: PSNR, SSIM and MSE are not applicable and are not
+implemented. Quality is measured with no-reference metrics computed on each
+image before and after enhancement.
 
 BMDS2133 Image Processing, Tunku Abdul Rahman University of Management and
 Technology.
 
-![Before and after, Hard noise level](fes/outputs/figure_before_after_hard.png)
+![Before and after, FVC2004 DB1](fes/outputs/figure_before_after.png)
 
-*Input (top of each pair) and enhanced binary ridge map (below), at the Hard
-noise level: dense impulse noise plus a 10 degree rotation.*
+*Input (top of each pair) and enhanced binary ridge map (below), FVC2004 DB1
+set B - real optical captures, used exactly as distributed.*
 
 ## Repository layout
 
@@ -32,17 +39,16 @@ Everything is reached through `run.py`. There is one entry point, not several.
       shared/                SHARED CORE REQUIREMENTS
         calibration.py       spatial scaling and physical pixel size
         detection.py         contour, bounding box and ridge objects
-        dataset.py           image loading and clean-twin lookup
+        dataset.py           FVC database loading
       evaluation/
-        groundtruth.py       ground truth recovered from the clean twin
-        metrics.py           the measures reported below
-        experiments.py       evaluation, figures and calibration runs
+        quality.py           no-reference quality metrics
+        external.py          optional NFIQ 2.0 and MINDTCT hooks
+        experiments.py       evaluation, ranking, figures
       reporting/
         report.py            PDF export
         flowchart.py         methodology flowchart
       ui/
         desktop.py           the application window
-        video.py             per-frame video processing
       docs/                  the generated flowchart
       outputs/               result figures and measured result tables
 
@@ -63,7 +69,7 @@ there would bury the flow that actually branches under three dozen steps that
 never do. Their internals are drawn separately, in
 `fes/docs/flowchart_m1.svg` through `flowchart_m4.svg`.
 
-- **M1 `m1_preprocess`** - detects the black padding left by a rotation;
+- **M1 `m1_preprocess`** - detects dead sensor borders;
   removes impulse noise with a *switching* median that repairs only the
   corrupted pixels; removes residual Gaussian noise with non-local means whose
   strength is set from a measured noise estimate; contrast-stretches over the
@@ -93,12 +99,12 @@ both are read from the same Gabor filter response:
 1. **Enhanced greyscale.** This is the enhancement itself, in the sense of
    equation 26 of the reference paper: the Gabor-filtered image with
    unrecoverable areas set to white. It is what the topic means by improving
-   the quality of a degraded image for matching, and it is what the PSNR and
-   SSIM figures below are measured on.
+   the quality of a degraded image for matching, and it is what the Gabor-response
+   quality is measured on.
 2. **Binary ridge map.** The sign of the same filter response, cleaned of
    specks. It is what the topic means by isolating ridge structures for
-   feature analysis: the ridge-agreement scores, the ridge-object detection
-   and the validation overlay are all computed from it.
+   feature analysis: the ridge-object detection and the validation overlay
+   are both computed from it.
 
 The interface shows both beside the input, and both are written by
 `Save results` and by `run.py enhance`.
@@ -114,7 +120,7 @@ The interface shows both beside the input, and both are written by
   boxes and shape properties from the binary ridge map.
 - **Data analysis dashboard** - the Dashboard tab: input statistics,
   calibration, ridge structure, region-mask breakdown, object detection, and
-  the ground-truth scores when a clean reference twin is available.
+  the no-reference quality measured before and after enhancement.
 
 ## Extra efforts
 
@@ -124,11 +130,6 @@ The interface shows both beside the input, and both are written by
   input beside result with the readings and what each one means, then the
   process one stage at a time with the numbers that stage measured, then the
   region classification, the faithfulness check, and the settings used.
-- **Video processing** - `fes/ui/video.py` and the Video tab. A camera index
-  or a video file is ingested as a genuine stream and enhanced frame by frame;
-  a folder of stills can be assembled into a clip as a labelled fallback for
-  demonstrating the feature where no camera is available. The measured frame
-  rate is drawn on every frame - see the note on throughput below.
 - **Adjustable parameters** - the Gabor kernel size and envelope width, block
   size, denoising strength, boundary growth and the unrecoverable threshold
   are exposed as controls in the interface. Moving one re-runs the pipeline so
@@ -142,134 +143,102 @@ The interface shows both beside the input, and both are written by
   do not, with a supported percentage. When the clean reference twin of the
   print is available the comparison is made against that instead, and the
   precision, recall and segmentation scores are reported.
-- **Measured evaluation against ground truth** - the `fes/evaluation` package,
-  described below.
+- **No-reference quality evaluation** - the `fes/evaluation` package,
+  described below, plus optional NFIQ 2.0 and MINDTCT hooks.
 
 ## Results
 
-Measured over 120 images, 40 randomly sampled from each noise level
-(`python run.py evaluate --root <dataset> --per-level 40 --seed 42`):
+Measured over all 80 images of FVC2004 DB1 set B
+(`python run.py evaluate --root <FVC2004> --database DB1_B`). Every value is a
+no-reference measure computed on the same image before and after enhancement:
 
-| Measure | Simple | Medium | Hard |
-|---|---|---|---|
-| Segmentation IoU | 0.901 | 0.914 | 0.896 |
-| Background leaked into the mask | 3.7% | 3.1% | 6.6% |
-| Print area cut out of the mask | 6.8% | 5.9% | 4.7% |
-| Ridge precision (enhanced ridges that are genuine) | 0.871 | 0.891 | 0.841 |
-| Ridge recall (genuine ridges recovered) | 0.952 | 0.954 | 0.922 |
-| Ridge F1 | 0.908 | 0.919 | 0.875 |
-| PSNR / SSIM against the clean twin | 13.8 / 0.661 | 14.2 / 0.698 | 12.7 / 0.622 |
+| Measure | Direction | Before | After | Change | Improved |
+|---|---|---|---|---|---|
+| Orientation Certainty Level | higher better | 0.809 | 0.959 | +0.149 | 100% |
+| Orientation coherence | higher better | 0.695 | 0.914 | +0.220 | 100% |
+| Gabor-response quality | higher better | 426.3 | 637.1 | +210.9 | 100% |
+| Valid ridge area (%) | higher better | 75.3 | 89.5 | +14.2 | 99% |
 
-`fes/outputs/table_previous_vs_current.csv` compares these against the earlier
-version of this pipeline on an identical sample. The largest gains are on the
-Hard level, where segmentation IoU rises from 0.635 to 0.892 and ridge F1 from
-0.675 to 0.871.
+Every metric improves on essentially every image, and none of them requires a
+reference: each is a property of the image itself.
 
-The three-region classification, which decides where enhancement is applied at
-all - green well-defined, orange recoverable, dark unrecoverable:
-
-![Three-region mask](fes/outputs/figure_region_mask.png)
-
-Figures are produced by `python run.py figures`, and the methodology
-flowchart by `python run.py flowchart`.
-
-## Throughput
-
-The full pipeline costs about **530 ms per 300 x 400 frame**, which is roughly
-**2 frames per second**. That is useful for batch work but is **not real-time**,
-and no claim of real-time performance is made. A fast mode processes a
-reduced-resolution copy and reaches roughly **8 frames per second** at some
-cost in fine ridge detail. The rate is measured at run time and drawn on each
-frame, so it can be read off the output rather than taken on trust.
-
-The single largest cost is the Gabor bank. The greyscale and binary outputs
-are two readings of the same filter response, so it is evaluated once and
-shared; evaluating it twice, as an earlier version did, cost 20 per cent of
-the total run time for no benefit.
+Figures are produced by `python run.py figures`, and the methodology flowchart
+by `python run.py flowchart`.
 
 ## What the result files contain
 
-Three files in `fes/outputs`, all produced by `run.py evaluate` except the
-last:
+Three files in `fes/outputs`, produced by `run.py evaluate` and `run.py rank`:
 
-| File | Rows | What it is for |
-|---|---|---|
-| `evaluation_summary.csv` | 3 | the headline result table, one row per noise level |
-| `evaluation_per_image.csv` | 120 | the score of every image, so the summary can be checked and the failures found |
-| `table_previous_vs_current.csv` | 27 | this pipeline against the earlier version of itself, on one identical sample |
+| File | What it is for |
+|---|---|
+| `quality_summary.csv` | the headline table: mean before, mean after and mean change per metric, with the direction of improvement |
+| `quality_per_image.csv` | every image's before, after and change, so the summary can be checked and the failures found |
+| `quality_ranking.csv` | images ordered by measured quality, with the group and the measure used |
 
-The summary is the mean of the per-image file grouped by level; nothing else
-is stored, so the two cannot disagree. The per-image file is what makes the
-summary auditable: it shows the spread behind each average, identifies which
-prints fail and why, and demonstrates the sample was not chosen to flatter the
-system. On the current run the ridge F1 ranges from 0.647 to 0.969 with a
-median of 0.912, and 8 of the 120 images fall below 0.80 - all facts the
-summary alone would hide.
-
-Every column is measured against ground truth recovered from the clean twin of
-the image being enhanced, never against the system's own opinion:
-
-| Column | Meaning | Good value |
-|---|---|---|
-| `segmentation_iou` | overlap between the detected print region and the true one | high, 1.0 is perfect |
-| `background_leak` | background wrongly included, as a fraction of print area | low; leaked background becomes invented ridges |
-| `print_cut` | true print wrongly excluded, as a fraction of print area | low; cut print is lost evidence |
-| `ridge_precision` | share of drawn ridges that lie on a true ridge | high; this is the fabrication check |
-| `ridge_recall` | share of true ridges that were recovered | high; this is the lost-detail check |
-| `ridge_f1` | the balance of the two | high; the single headline number |
-| `coverage_error` | enhanced ridge area against true ridge area | near 0; positive means the ridges are drawn thicker than they are |
-| `psnr`, `ssim` | enhanced greyscale against the clean twin, inside the print | higher |
-| `wavelength_px` | measured ridge spacing | ~7-9 px for this capture resolution |
-| `well_defined_pct` | share of the print with intact ridge structure | higher |
-| `print_coverage_pct` | share of the frame identified as print | describes the image, not the quality |
-
-Precision and recall are deliberately measured over different areas: precision
-over the region the system claims to have enhanced, recall over the whole true
-print. Measuring both over the claimed region would let the system raise both
-scores simply by declaring more of the print unrecoverable, which is the one
-way it could cheat this test.
+Every column is a no-reference measure of the image itself. Nothing is scored
+against a reference image, because none exists.
 
 ## Evaluation method
 
-Each altered image has a clean twin in `Real/`. The alterations were measured
-rather than assumed: Simple adds Gaussian noise only and is pixel-aligned with
-its twin; Medium adds noise and a rotation of exactly 5 degrees; Hard adds
-dense impulse noise and a rotation of exactly 10 degrees. Because the rotation
-is a known constant, the twin can be rotated to match and used as
-pixel-accurate ground truth at **all three levels**, not only the unrotated
-one.
+There is no clean reference image for a live-scan capture, so the system does
+not compute PSNR, SSIM, MSE, or any score against a ground-truth mask or ridge
+map. Quality is judged by four published no-reference measures, each computed
+over the segmented foreground only, on the same image before and after
+enhancement:
 
-Ridge precision is measured over the region the system claims to have
-enhanced; ridge recall is measured over the whole true print, so declaring
-part of the print unrecoverable is charged for rather than being free. The
-ground-truth print mask and ridge map are derived from the clean twin by a
-deliberately different and simpler method than the one under test, so the
-system is not being marked against itself.
+1. **Orientation Certainty Level** - from the eigenvalues of the block
+   gradient covariance matrix, `OCL = 1 - lambda_min / lambda_max`
+   (Lim, Jiang & Yau 2002).
+2. **Orientation coherence** -
+   `sqrt((Gxx-Gyy)^2 + 4 Gxy^2) / (Gxx+Gyy)` (Bazen & Gerez 2002).
+3. **Gabor-response quality** - the standard deviation of the responses of a
+   Gabor bank across orientations, per block (Shen, Kot & Koo 2001).
+4. **Valid ridge area** - the share of foreground blocks whose Gabor response
+   spread clears a threshold calibrated on captured FVC2004 DB1 images.
+
+Two optional external measures run only if the NIST tools are installed, and
+are skipped with a message otherwise: **NFIQ 2.0** (ISO/IEC 29794-4) and the
+**MINDTCT** minutiae count from NBIS. Neither is a dependency.
+
+The ridge-validation overlay is also a no-reference check: it compares the
+enhanced ridges against the ridges visible in the capture itself, so it needs
+no reference image.
+
+## Quality grouping
+
+FVC publishes no difficulty labels and none are invented. `run.py rank` orders
+images by a **measured** score - NFIQ 2.0 where available, otherwise the
+orientation coherence of the capture over its segmented foreground - and cuts
+them into three equal groups named "lower / middle / upper third". The measure
+used is stated in the output and written into the CSV, so the groups can never
+be mistaken for labels supplied with the dataset.
 
 ## Scope
 
-The system targets **noise-degraded** prints, which in this dataset are
-person01 to person14. person15 onward are the untouched, much smaller source
-images carrying structural damage - obliteration, central rotation and Z-cut -
-where ridge information has been physically removed rather than obscured. That
-is a reconstruction problem, not an enhancement problem, and it is outside the
-stated scope; those images are skipped by default and the interface says so
-when it skips them.
+The FVC set-B databases are the freely distributed subsets: ten subjects, eight
+impressions each, 80 images per database. FVC2004 DB1 set B is the primary
+database used here.
+
+| Database | Size | Sensor | Resolution |
+|---|---|---|---|
+| DB1_B | 640 x 480 | optical | 500 dpi |
+| DB2_B | 328 x 364 | optical | 500 dpi |
+| DB3_B | 300 x 480 | thermal sweeping | 512 dpi |
+| DB4_B | 288 x 384 | synthetic (SFinGe) | 500 dpi |
+
+DB4 is synthetically generated rather than captured; the system flags it as
+such so a result quoted from it is not mistaken for a sensor measurement. All
+four load and process; pass `--database` to choose.
+
+No noise is added anywhere. The images are used exactly as distributed.
 
 ## Limitations
 
-- The enhanced print does not always reproduce the exact outline of the
-  original. A median of 4.4 per cent of the print area is cut out of the mask
-  at the faint periphery, where ridge evidence genuinely fades; 17 of the 120
-  evaluated images lose more than 10 per cent, and the worst loses 38 per
-  cent. Enlarging the mask to recover that area was tested by sweeping the
-  boundary-growth parameter and admitted more background than it recovered
-  print, so the conservative setting was kept. This is the main remaining
-  weakness of the system.
-- Ridge coverage runs 16 to 19 per cent above ground truth, so the enhanced
-  ridges are slightly thicker than the true ones. This is inherent to Gabor
-  reconstruction at a fixed envelope width and does not merge separate ridges,
-  which the coverage measure would show as a much larger error.
+- Part of the faint periphery of a print is cut from the mask, where ridge
+  evidence fades. Enlarging the mask was tested and admitted more background
+  than it recovered print, so the conservative setting was kept.
+- The enhanced ridges are slightly thicker than the captured ones, which is
+  inherent to Gabor reconstruction at a fixed envelope width.
 - Areas where the ridge signal has been destroyed are classified
   unrecoverable and left blank rather than filled in. This is deliberate:
   there is no evidence there to restore, and inventing ridges would be worse
@@ -295,16 +264,17 @@ the same entry point:
     python run.py --help                                 list every command
     python run.py enhance --image print.bmp --pdf        enhance one image
     python run.py enhance --folder images/ --out outputs enhance a folder
-    python run.py evaluate --root <dataset>              score against ground truth
-    python run.py figures  --root <dataset>              regenerate the figures
-    python run.py calibrate --root <dataset>             re-derive the boundaries
+    python run.py evaluate --root <FVC> --database DB1_B  quality before/after
+    python run.py rank --root <FVC> --database DB1_B      rank by measured quality
+    python run.py figures  --root <FVC> --database DB1_B  regenerate the figures
+    python run.py calibrate --root <FVC>                  region-mask feature spread
     python run.py flowchart                              regenerate the flowchart
-    python run.py video --source <folder or video>       per-frame processing
 
 `python -m fes` is equivalent to `python run.py`.
 
-The dataset is not included in this repository. `<dataset>` is the folder
-holding `Real/` and `Altered/Simple`, `Altered/Medium`, `Altered/Hard`.
+The databases are not included in this repository. `<FVC>` is either one
+database folder (`DB1_B`) or a parent holding several (`FVC2004`). Set-B images
+are distributed by the FVC organisers.
 
 ## Attribution and disclosure
 

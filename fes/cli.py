@@ -3,9 +3,10 @@
 
     python run.py                       open the application (default)
     python run.py enhance   ...         enhance an image or a folder
-    python run.py evaluate  ...         score the system against ground truth
+    python run.py evaluate  ...         no-reference quality, before and after
+    python run.py rank      ...         rank images by measured quality
     python run.py figures   ...         regenerate the result figures
-    python run.py calibrate ...         re-derive the region-mask boundaries
+    python run.py calibrate ...         report the region-mask feature spread
     python run.py flowchart ...         regenerate the methodology flowchart
 
 Running with no arguments opens the desktop application, which is what most
@@ -18,45 +19,14 @@ import argparse
 import os
 import sys
 
-DEFAULT_DATASET_HINT = ("the dataset folder containing Real/ and "
-                        "Altered/Simple, Altered/Medium, Altered/Hard")
+DATASET_HINT = ("an FVC folder: either one database (DB1_B) or a parent "
+                "holding several (FVC2004)")
 
 
 def _open_application(_args):
     """Launch the desktop application."""
     from .ui.desktop import main as desktop_main
     desktop_main()
-
-
-def _ground_truth_for(path):
-    """(scores, reference) for one image, or (None, None) with no clean twin.
-
-    The exported report shows and quotes the same ground-truth comparison the
-    application does, so a report produced from the command line is not
-    quietly thinner than one produced from the interface.
-    """
-    import cv2
-    from .config import DEFAULT_CONFIG
-    from .evaluation import groundtruth, metrics
-    from .pipeline import run_file
-    from .shared import dataset
-    from .shared.calibration import calibrate
-
-    reference_path = dataset.find_reference_for(path)
-    if reference_path is None:
-        return None, None
-    info = dataset.parse_image_name(path)
-    clean = calibrate(dataset.read_raw(reference_path),
-                      DEFAULT_CONFIG.calibration)["image"]
-    result = run_file(path, DEFAULT_CONFIG)
-    if clean.shape != result["input"].shape:
-        clean = cv2.resize(clean, (result["input"].shape[1],
-                                   result["input"].shape[0]))
-    level = info.get("level", "Simple")
-    mask, ridges = groundtruth.for_level(clean, level)
-    rotated = groundtruth.rotate(
-        clean, groundtruth.LEVEL_ROTATION.get(level, 0.0), border_value=255)
-    return metrics.evaluate(result, mask, ridges, rotated), rotated
 
 
 def _enhance(args):
@@ -71,18 +41,9 @@ def _enhance(args):
         raise SystemExit("enhance: provide --image or --folder")
 
     os.makedirs(args.out, exist_ok=True)
-    paths = []
-    if args.image:
-        paths = [args.image]
-    else:
-        extensions = (".bmp", ".png", ".tif", ".tiff", ".jpg", ".jpeg")
-        for directory, _, files in os.walk(args.folder):
-            for name in sorted(files):
-                if not name.lower().endswith(extensions):
-                    continue
-                path = os.path.join(directory, name)
-                if args.all or dataset.is_in_scope(path):
-                    paths.append(path)
+    paths = [args.image] if args.image else dataset.collect(args.folder)
+    if not paths:
+        raise SystemExit(f"No images found under {args.folder}")
 
     entries = []
     for path in paths:
@@ -93,7 +54,7 @@ def _enhance(args):
         cv2.imwrite(os.path.join(args.out, name + "_binary.png"),
                     result["binary"])
         stats = result["region_stats"]
-        print(f"{name}: wavelength {result['wavelength']:.1f} px, "
+        print(f"{name}: ridge spacing {result['wavelength']:.1f} px, "
               f"print {stats['print_coverage_pct']:.0f}%, "
               f"well-defined {stats['well_defined_pct']:.0f}%, "
               f"{'accepted' if stats['accepted'] else 'REJECTED'}")
@@ -106,7 +67,7 @@ def _enhance(args):
             overlay, agreement = validation_overlay(result)
             path = report.export_single(
                 result, name, os.path.join(args.out, name + "_report.pdf"),
-                overlay, agreement, *_ground_truth_for(paths[0]))
+                overlay, agreement)
         else:
             path = report.export_contact_sheet(
                 entries, os.path.join(args.out, "batch_report.pdf"))
@@ -115,39 +76,28 @@ def _enhance(args):
 
 def _evaluate(args):
     from .evaluation import experiments
-    experiments.evaluate(args.root, args.per_level, args.seed, args.out)
+    experiments.evaluate(args.root, args.database, args.limit, args.out,
+                         with_external=not args.no_external)
+
+
+def _rank(args):
+    from .evaluation import experiments
+    experiments.rank_by_quality(args.root, args.database, args.limit, args.out)
 
 
 def _figures(args):
     from .evaluation import experiments
-    experiments.figures(args.root, args.out, args.per_level, args.seed)
+    experiments.figures(args.root, args.database, args.out, args.count)
 
 
 def _calibrate(args):
     from .evaluation import experiments
-    experiments.calibrate_regions(args.root, args.images, args.seed)
+    experiments.calibrate_regions(args.root, args.database, args.images)
 
 
 def _flowchart(args):
     from .reporting import flowchart
     flowchart.write(args.out)
-
-
-def _video(args):
-    from .ui import video
-    os.makedirs(args.out, exist_ok=True)
-    source = args.source
-    if os.path.isdir(source):
-        source = video.build_demo_video(
-            os.path.join(source, "*.*"),
-            os.path.join(args.out, "video_in.mp4"))
-        print(f"Fallback clip assembled from stills: {source}")
-    summary = video.process_stream(
-        source, out_path=os.path.join(args.out, "video_annotated.mp4"),
-        max_frames=args.max_frames, fast=args.fast)
-    print(f"Processed {summary['frames']} frames from {summary['source']} "
-          f"at {summary['mean_fps']:.1f} fps ({summary['mode']} mode)")
-    print(f"Written: {summary['output']}")
 
 
 def build_parser():
@@ -166,53 +116,51 @@ def build_parser():
     enhance.add_argument("--out", default="outputs", help="output directory")
     enhance.add_argument("--pdf", action="store_true",
                          help="also export a PDF report")
-    enhance.add_argument("--all", action="store_true",
-                         help="include the structurally damaged images "
-                              "(person15 onward), which are outside scope")
 
     evaluate = subparsers.add_parser(
-        "evaluate", help="score the system against the clean reference twins")
-    evaluate.add_argument("--root", required=True, help=DEFAULT_DATASET_HINT)
-    evaluate.add_argument("--per-level", type=int, default=40,
-                          help="images sampled from each noise level")
-    evaluate.add_argument("--seed", type=int, default=42)
+        "evaluate",
+        help="measure no-reference quality before and after enhancement")
+    evaluate.add_argument("--root", required=True, help=DATASET_HINT)
+    evaluate.add_argument("--database", nargs="*", default=None,
+                          help="database folders to use, e.g. DB1_B DB2_B; "
+                               "all of them if omitted")
+    evaluate.add_argument("--limit", type=int, default=None,
+                          help="stop after this many images")
     evaluate.add_argument("--out", default="outputs")
+    evaluate.add_argument("--no-external", action="store_true",
+                          help="skip NFIQ 2.0 and MINDTCT even if installed")
+
+    rank = subparsers.add_parser(
+        "rank", help="rank and group images by a measured quality score")
+    rank.add_argument("--root", required=True, help=DATASET_HINT)
+    rank.add_argument("--database", nargs="*", default=None)
+    rank.add_argument("--limit", type=int, default=None)
+    rank.add_argument("--out", default="outputs")
 
     figures = subparsers.add_parser(
         "figures", help="regenerate the result figures")
-    figures.add_argument("--root", required=True, help=DEFAULT_DATASET_HINT)
+    figures.add_argument("--root", required=True, help=DATASET_HINT)
+    figures.add_argument("--database", nargs="*", default=None)
     figures.add_argument("--out", default="outputs")
-    figures.add_argument("--per-level", type=int, default=8)
-    figures.add_argument("--seed", type=int, default=7)
+    figures.add_argument("--count", type=int, default=8)
 
     calibrate = subparsers.add_parser(
-        "calibrate", help="re-derive the region-mask decision boundaries")
-    calibrate.add_argument("--root", required=True, help=DEFAULT_DATASET_HINT)
-    calibrate.add_argument("--images", type=int, default=60)
-    calibrate.add_argument("--seed", type=int, default=0)
+        "calibrate", help="report the region-mask feature distribution")
+    calibrate.add_argument("--root", required=True, help=DATASET_HINT)
+    calibrate.add_argument("--database", nargs="*", default=None)
+    calibrate.add_argument("--images", type=int, default=40)
 
     flowchart = subparsers.add_parser(
         "flowchart", help="regenerate the methodology flowchart")
     flowchart.add_argument("--out", default="docs")
-
-    video = subparsers.add_parser(
-        "video", help="run the pipeline over a video, frame by frame")
-    video.add_argument("--source", required=True,
-                       help="a camera index (0), a video file, or a folder "
-                            "of images to assemble into a fallback clip")
-    video.add_argument("--fast", action="store_true",
-                       help="process at reduced resolution for a higher "
-                            "frame rate")
-    video.add_argument("--out", default="outputs")
-    video.add_argument("--max-frames", type=int, default=60)
 
     return parser
 
 
 _COMMANDS = {
     None: _open_application, "gui": _open_application,
-    "enhance": _enhance, "evaluate": _evaluate, "figures": _figures,
-    "calibrate": _calibrate, "flowchart": _flowchart, "video": _video,
+    "enhance": _enhance, "evaluate": _evaluate, "rank": _rank,
+    "figures": _figures, "calibrate": _calibrate, "flowchart": _flowchart,
 }
 
 

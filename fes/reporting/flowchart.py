@@ -304,9 +304,6 @@ def build():
               _W, 0.86)
     chart.add("to_b", "connector", *at(a, 11.5), "A", 0.50, 0.50)
 
-    chart.add("stream", "process", a + 3.8, -3.2 * gap, "Open video stream",
-              2.4)
-    chart.add("frame", "io", a + 3.8, -4.4 * gap, "Capture next frame", 2.4)
     chart.add("error", "io", a - 4.1, -5.6 * gap, "Show error message", 2.5)
     chart.add("end_err", "terminator", a - 4.1, -6.8 * gap, "END", 2.0, 0.64)
 
@@ -336,17 +333,14 @@ def build():
     chart.add("end", "terminator", *at(b, 13.65), "END", 2.1, 0.64)
 
     for pair in (("start", "launch"), ("launch", "source"),
-                 ("source", "kind"), ("stream", "frame"), ("read", "valid"),
+                 ("source", "read"), ("read", "valid"),
                  ("error", "end_err"), ("calib", "m1"), ("m1", "m2"),
                  ("m2", "m3"), ("m3", "to_b"), ("from_a", "m4a"),
                  ("m4a", "accept"), ("detect", "twin"), ("show", "adjust"),
                  ("export", "more")):
         chart.link(*pair)
 
-    chart.link("kind", "read", "image")
-    chart.link("kind", "stream", "video", "right-down")
-    chart.link("frame", "calib", "each frame", "down-left")
-    chart.link("valid", "error", "No", "left-down")
+        chart.link("valid", "error", "No", "left-down")
     chart.link("valid", "calib", "Yes")
     chart.link("accept", "reject", "No", "right-left")
     chart.link("accept", "m4b", "Yes")
@@ -354,9 +348,7 @@ def build():
     chart.link("m4b", "out2", None, "fork")
     chart.link("out1", "detect", None, "down-left")
     chart.link("out2", "detect", None, "down-right")
-    chart.link("twin", "score", "Yes", "right-left")
-    chart.link("twin", "show", "No")
-    chart.link("score", "show", None, "down-right")
+    chart.link("twin", "show")
     chart.link("adjust", "export", "No")
     # Changing a setting re-runs the whole pipeline, not only the filtering.
     chart.link("adjust", "m1", "Yes", "loop-across", lane=b - 2.85)
@@ -374,10 +366,10 @@ def build():
 _MODULES = {
     "m1": {
         "title": "M1  Preprocessing",
-        "subtitle": "removes the noise without removing ridge detail",
+        "subtitle": "removes sensor noise without removing ridge detail",
         "steps": [
-            ("process", "Detect rotation padding"),
-            ("process", "Fill padding with background"),
+            ("process", "Detect the dead border"),
+            ("process", "Fill it with background"),
             ("process", "Detect impulse pixels"),
             ("process", "Replace only those pixels"),
             ("decision", "Impulses\nremain?"),

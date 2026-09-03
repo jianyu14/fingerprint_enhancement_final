@@ -10,8 +10,12 @@ answered without navigating anywhere:
 
 An earlier version split those across separate tabs, so the input and the
 result were never visible together and the process was never visible as one
-thing. Object detection and video remain separate views because they are
-different tasks rather than steps of this one.
+thing. Object detection remains a separate view because it is a different task
+rather than a step of this one.
+
+The FVC captures have no clean counterpart, so nothing here compares a result
+against a reference image; quality is reported with the no-reference measures
+in fes.evaluation.quality, computed before and after enhancement.
 
 Parameters that change the method's decisions are exposed as controls along
 the bottom, so their effect can be seen immediately rather than reasoned about.
@@ -33,7 +37,7 @@ import numpy as np
 
 from .. import pipeline
 from ..config import DEFAULT_CONFIG, TUNABLE_CONTROLS, PipelineConfig
-from ..evaluation import groundtruth, metrics
+from ..evaluation import quality
 from ..reporting import report
 from ..shared import dataset, detection
 from ..shared.calibration import calibrate
@@ -103,14 +107,12 @@ class PipelineApp:
         self.events = queue.Queue()
         self._image_path = None
         self._result = None
-        self._scores = None
+        self._quality = None
         self._batch = []
         self._foreground = None
         self._objects = []
-        self._reference = None
         self._tunables = DEFAULT_CONFIG.tunables
         self._sliders = {}
-        self._video_stop = False
         self._rerun_job = None
         self._busy = False
         self._pending = False
@@ -173,7 +175,6 @@ class PipelineApp:
         self.tabs.pack(fill="both", expand=True, padx=16, pady=8)
         self._tab_workspace()
         self._tab_detection()
-        self._tab_video()
 
         footer = tk.Frame(self.root, bg=PANEL)
         footer.pack(fill="x", side="bottom")
@@ -232,9 +233,8 @@ class PipelineApp:
                  bg=BG, fg=GOOD, font=("Segoe UI Semibold", 8)).pack(
                      anchor="w", padx=6, pady=(10, 2))
         tk.Label(inner, text="The enhanced greyscale is the enhancement "
-                 "itself, used for matching and for the PSNR and SSIM "
-                 "figures. The binary ridge map is derived from it and "
-                 "isolates the ridge structures.", bg=BG, fg=MUTE,
+                 "itself, used for matching. The binary ridge map is derived "
+                 "from it and isolates the ridge structures.", bg=BG, fg=MUTE,
                  font=("Segoe UI", 8), wraplength=520,
                  justify="left").pack(anchor="w", padx=6, pady=(0, 3))
         self.output_view = tk.Label(inner, bg=BG)
@@ -385,52 +385,6 @@ class PipelineApp:
                                        font=("Segoe UI", 9), wraplength=1100)
         self.detection_note.pack(pady=4)
 
-    def _tab_video(self):
-        tab = tk.Frame(self.tabs, bg=BG)
-        self.tabs.add(tab, text="Video")
-        panel = tk.Frame(tab, bg=PANEL)
-        panel.pack(fill="x", padx=8, pady=8)
-        row = tk.Frame(panel, bg=PANEL)
-        row.pack(fill="x", padx=10, pady=8)
-
-        tk.Label(row, text="Source", bg=PANEL, fg=MUTE,
-                 font=("Segoe UI", 9)).pack(side="left")
-        self.video_src = tk.StringVar(value="0")
-        tk.Entry(row, textvariable=self.video_src, width=38, bg=PANEL2,
-                 fg=INK, insertbackground=INK,
-                 relief="flat").pack(side="left", padx=8, ipady=4)
-        ttk.Button(row, text="Camera", style="G.TButton",
-                   command=lambda: self.video_src.set("0")).pack(side="left")
-        ttk.Button(row, text="Video file...", style="G.TButton",
-                   command=self.pick_video_file).pack(side="left", padx=6)
-        ttk.Button(row, text="Image folder...", style="G.TButton",
-                   command=self.pick_video_folder).pack(side="left")
-
-        row2 = tk.Frame(panel, bg=PANEL)
-        row2.pack(fill="x", padx=10, pady=(0, 8))
-        self.video_fast = tk.BooleanVar(value=True)
-        tk.Checkbutton(row2, text="Fast mode (reduced resolution)",
-                       variable=self.video_fast, bg=PANEL, fg=INK,
-                       selectcolor=PANEL2, activebackground=PANEL,
-                       activeforeground=INK,
-                       font=("Segoe UI", 9)).pack(side="left")
-        self.video_btn = ttk.Button(row2, text="Start", style="A.TButton",
-                                    command=self.start_video)
-        self.video_btn.pack(side="left", padx=10)
-        self.video_stop_btn = ttk.Button(row2, text="Stop", style="G.TButton",
-                                         command=self.stop_video,
-                                         state="disabled")
-        self.video_stop_btn.pack(side="left")
-
-        self.video_view = tk.Label(tab, bg=BG)
-        self.video_view.pack(fill="both", expand=True, padx=8, pady=6)
-        tk.Label(tab, text="A camera index (0) or a video file is a genuine "
-                 "stream. An image folder is assembled into a clip as a "
-                 "fallback for demonstrating per-frame processing when no "
-                 "camera is available. The measured frame rate is drawn on "
-                 "each frame.", bg=BG, fg=MUTE, font=("Segoe UI", 9),
-                 wraplength=1100).pack(pady=4)
-
     # -------------------------------------------------------- file loading ---
 
     def pick_image(self):
@@ -445,20 +399,14 @@ class PipelineApp:
         folder = filedialog.askdirectory(title="Select a folder of images")
         if not folder:
             return
-        extensions = (".bmp", ".png", ".tif", ".tiff", ".jpg", ".jpeg")
-        found = sorted(os.path.join(directory, name)
-                       for directory, _, files in os.walk(folder)
-                       for name in files
-                       if name.lower().endswith(extensions))
-        self._batch = [p for p in found if dataset.is_in_scope(p)]
-        skipped = len(found) - len(self._batch)
-
+        # A folder may be one FVC database or a parent holding several.
+        self._batch = dataset.collect(folder)
         self.batch_box["values"] = [os.path.basename(p) for p in self._batch]
-        message = f"Loaded {len(self._batch)} noise-degraded images."
-        if skipped:
-            message += (f" Skipped {skipped} structurally damaged images "
-                        "(person15 onward), outside the scope of noise "
-                        "enhancement.")
+        databases = sorted({dataset.database_of(p) for p in self._batch} - {""})
+        message = f"Loaded {len(self._batch)} images."
+        if databases:
+            message += "  " + ";  ".join(
+                dataset.describe_database(name) for name in databases)
         self.status.set(message)
         if self._batch:
             self.batch_box.current(0)
@@ -509,35 +457,14 @@ class PipelineApp:
     def _pipeline_worker(self, path, cfg):
         try:
             result = pipeline.run_file(path, cfg, want_stages=True)
-            truth = self._ground_truth(path, result["input"].shape)
-            scores = (metrics.evaluate(result, truth[0], truth[1], truth[2])
-                      if truth else None)
-            # The clean reference is shown as well as scored against, so that
-            # what the numbers compare to is visible rather than implied.
-            reference = truth[2] if truth else None
-            self.events.put(("result", (path, result, scores, reference)))
+            # No-reference quality of the same image before and after, over
+            # the foreground the pipeline segmented.
+            measured = quality.before_after(result["input"],
+                                            result["enhanced"],
+                                            result["mask"])
+            self.events.put(("result", (path, result, measured)))
         except Exception as error:
             self.events.put(("run_error", str(error)))
-
-    def _ground_truth(self, path, shape):
-        """Ground truth from the clean twin, when one can be located."""
-        reference = dataset.find_reference_for(path)
-        if reference is None:
-            return None
-        info = dataset.parse_image_name(path)
-        try:
-            clean = dataset.read_raw(reference)
-        except FileNotFoundError:
-            return None
-        clean = calibrate(clean, DEFAULT_CONFIG.calibration)["image"]
-        if clean.shape != shape:
-            clean = cv2.resize(clean, (shape[1], shape[0]))
-        level = info.get("level", "Simple")
-        mask, ridges = groundtruth.for_level(clean, level)
-        rotated = groundtruth.rotate(
-            clean, groundtruth.LEVEL_ROTATION.get(level, 0.0),
-            border_value=255)
-        return mask, ridges, rotated
 
     def _run(self):
         path = self._image_path
@@ -546,15 +473,18 @@ class PipelineApp:
         self.status.set("Running the pipeline...")
         self._run_async()
 
-    def _apply_result(self, path, result, scores, reference=None):
+    def _apply_result(self, path, result, measured):
         """Show a finished run. Called on the main thread from the queue."""
         self._result = result
-        self._scores = scores
-        self._reference = reference
+        self._quality = measured
         info = dataset.parse_image_name(path)
+        detail = (f"subject {info['subject']}, impression {info['impression']}"
+                  if info else "")
+        database = info.get("database", "")
         self.info.config(
-            text=f"{os.path.basename(path)}   ·   "
-                 f"{info.get('level', 'unknown')} level", fg=INK)
+            text=f"{os.path.basename(path)}"
+                 + (f"   ·   {database}" if database else "")
+                 + (f"   ·   {detail}" if detail else ""), fg=INK)
         self._render_workspace(result)
         self._render_detection(result)
         self.status.set(f"Done: {os.path.basename(path)}")
@@ -641,13 +571,6 @@ class PipelineApp:
         # outputs sit beneath them, against that pair.
         top = [self._captioned(result["input"], "INPUT",
                                "the image as captured", size)]
-        if self._reference is not None:
-            # Captioned plainly because it is NOT an input to the enhancement:
-            # the system never sees it while producing the result, it is only
-            # what the result is afterwards measured against.
-            top.append(self._captioned(
-                self._reference, "CLEAN REFERENCE",
-                "scoring only, not used to enhance", size))
         bottom = [
             self._captioned(result["enhanced"], "ENHANCED (GREYSCALE)",
                             "the enhancement, for matching", size),
@@ -713,39 +636,29 @@ class PipelineApp:
                  GOOD if stats["accepted"] else BAD),
             ]),
         ]
-        if self._scores:
-            # PSNR and SSIM belong here too. They were being computed and then
-            # thrown away, which left the interface silently short of the two
-            # measures the report quotes most often.
-            psnr = self._scores.get("psnr", float("nan"))
-            ssim = self._scores.get("ssim", float("nan"))
-            groups.append(("Measured against the clean twin", [
-                ("Ridges that are genuine",
-                 f"{100 * self._scores['ridge_precision']:.0f}%", GOOD),
-                ("Genuine ridges found",
-                 f"{100 * self._scores['ridge_recall']:.0f}%", GOOD),
-                ("Ridge F1", f"{self._scores['ridge_f1']:.3f}", INK),
-                ("Outline agreement",
-                 f"{self._scores['segmentation_iou']:.3f} IoU", INK),
-                ("PSNR", f"{psnr:.2f} dB", INK),
-                ("SSIM", f"{ssim:.3f}", INK),
-            ]))
-        else:
-            # Saying nothing at all reads as a fault in the system; say why
-            # the scores are missing and what would make them appear.
-            groups.append(("Measured against the clean twin", [
-                ("Not available", "no twin found", MUTE),
-            ]))
+        if self._quality:
+            # No-reference quality of this image, measured on the capture and
+            # again on the enhanced result. There is no clean counterpart of
+            # an FVC capture, so nothing here is a full-reference score.
+            described = quality.describe()
+            rows = []
+            for name in quality.METRICS:
+                label, _direction = described[name]
+                before = self._quality[f"{name}_before"]
+                after = self._quality[f"{name}_after"]
+                delta = self._quality[f"{name}_delta"]
+                short = label.split(" (")[0]
+                digits = 1 if name.endswith("_pct") else 3
+                rows.append((short,
+                             f"{before:.{digits}f} → {after:.{digits}f}",
+                             GOOD if delta > 0 else
+                             (MUTE if abs(delta) < 1e-9 else WARN)))
+            groups.append(("Quality before → after", rows))
 
         for title, rows in groups:
             tk.Label(self.readings, text=title, bg=PANEL, fg=ACCENT,
                      font=("Segoe UI Semibold", 9)).pack(anchor="w", padx=10,
                                                          pady=(8, 2))
-            if title.startswith("Measured") and not self._scores:
-                tk.Label(self.readings, text=self._no_scores_reason(),
-                         bg=PANEL, fg=MUTE, font=("Segoe UI", 8),
-                         wraplength=240, justify="left").pack(
-                             anchor="w", padx=10, pady=(0, 4))
             for entry in rows:
                 label, value = entry[0], entry[1]
                 colour = entry[2] if len(entry) > 2 else INK
@@ -755,26 +668,6 @@ class PipelineApp:
                          font=("Segoe UI", 8), width=17).pack(side="left")
                 tk.Label(line, text=value, bg=PANEL, fg=colour, anchor="w",
                          font=("Consolas", 9)).pack(side="left")
-
-    def _no_scores_reason(self):
-        """Why the ground-truth scores are absent for the current image.
-
-        A clean reference image and an unrecognised file are different
-        situations, and reporting both as "no twin found" makes the first look
-        like a failure when it is simply the nature of the input.
-        """
-        info = dataset.parse_image_name(self._image_path or "")
-        if info.get("kind") == "real":
-            return ("This image is already the clean original, so there is "
-                    "nothing to measure it against. Open one of its degraded "
-                    "copies from Altered/ to see the scores.")
-        if not info:
-            return ("Scores need the clean original of this print. This file "
-                    "is not part of the paired dataset, so no original could "
-                    "be identified.")
-        return ("The clean original of this print was not found. It is "
-                "expected in the dataset's Real/ folder, beside the Altered/ "
-                "folder this image came from.")
 
     def _render_detection(self, result):
         self._foreground = detection.detect_foreground(result["mask"])
@@ -881,64 +774,13 @@ class PipelineApp:
         try:
             overlay, agreement = pipeline.validation_overlay(self._result)
             report.export_single(self._result, name, path, overlay, agreement,
-                                 self._scores, self._reference)
+                                 self._quality)
         except Exception as error:
             messagebox.showerror("Export failed", str(error))
             return
         self.status.set(f"Report written: {path}")
 
-    # --------------------------------------------------------------- video ---
-
-    def pick_video_file(self):
-        path = filedialog.askopenfilename(
-            title="Select a video",
-            filetypes=[("Video", "*.mp4 *.avi *.mov"), ("All", "*.*")])
-        if path:
-            self.video_src.set(path)
-
-    def pick_video_folder(self):
-        folder = filedialog.askdirectory(
-            title="Select an image folder (fallback demo)")
-        if folder:
-            self.video_src.set("folder:" + folder)
-
-    def start_video(self):
-        source = self.video_src.get().strip()
-        if not source:
-            messagebox.showwarning("No source",
-                                   "Enter a camera index, a video file, "
-                                   "or choose an image folder.")
-            return
-        self._video_stop = False
-        self.video_btn.config(state="disabled")
-        self.video_stop_btn.config(state="normal")
-        self.status.set("Processing the video stream...")
-        threading.Thread(target=self._video_worker, args=(source,),
-                         daemon=True).start()
-
-    def stop_video(self):
-        self._video_stop = True
-        self.status.set("Stopping...")
-
-    def _video_worker(self, source):
-        try:
-            from . import video as video_module
-            if source.startswith("folder:"):
-                source = video_module.build_demo_video(
-                    os.path.join(source[len("folder:"):], "*.*"),
-                    os.path.join(self.out_dir, "video_in.mp4"))
-            out_path = os.path.join(self.out_dir, "video_annotated.mp4")
-            summary = video_module.process_stream(
-                source, out_path=out_path, show=False, max_frames=600,
-                cfg=self._config(), fast=self.video_fast.get(),
-                stop=lambda: self._video_stop,
-                on_frame=lambda frame: self.events.put(("frame", frame)))
-            self.events.put(("video", summary))
-        except Exception as error:
-            self.events.put(("error", str(error)))
-
     def _drain(self):
-        latest = None
         while not self.events.empty():
             kind, payload = self.events.get()
             if kind == "result":
@@ -951,22 +793,6 @@ class PipelineApp:
                 self._busy = False
                 self.status.set("Failed: " + payload)
                 messagebox.showerror("Failed", payload)
-            elif kind == "error":
-                self.video_btn.config(state="normal")
-                self.video_stop_btn.config(state="disabled")
-                messagebox.showerror("Video failed", payload)
-            elif kind == "frame":
-                latest = payload
-            elif kind == "video":
-                self.video_btn.config(state="normal")
-                self.video_stop_btn.config(state="disabled")
-                self.status.set(
-                    f"Video finished: {payload['frames']} frames from "
-                    f"{payload['source']} at {payload['mean_fps']:.1f} fps "
-                    f"({payload['mode']} mode). Written to "
-                    f"{payload['output']}")
-        if latest is not None:
-            self._show(self.video_view, latest.annotated, (1000, 560))
         self.root.after(80, self._drain)
 
 
