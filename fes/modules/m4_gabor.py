@@ -60,20 +60,22 @@ FREQUENCIES = 8
 # of background leakage.
 SEGMENT_GROW = 4
 
-# Region-mask decision boundaries, calibrated by
-# evaluation/calibrate_regions.py over 13,690 in-print blocks taken from 60
-# clean Real images. Each boundary sits at the tenth percentile of that
-# distribution, so nine in ten blocks of an undegraded print are admitted as
-# well-defined and degraded blocks fall below.
-WELL_DEFINED_AMPLITUDE = 4.3
-WELL_DEFINED_COHERENCE = 0.43
+# Region-mask decision boundaries, calibrated by `run.py calibrate` over
+# 10,970 in-print blocks from 40 captured FVC2004 DB1 set B images. Each sits
+# at the tenth percentile of that distribution, so a block counts as
+# well-defined when it is better than the weakest tenth of real captured
+# blocks. The earlier values (4.3 and 0.43) were derived from a different,
+# cleaner dataset and were far too permissive here: they classified 97 per
+# cent of every print as well-defined and so distinguished nothing.
+WELL_DEFINED_AMPLITUDE = 7.0
+WELL_DEFINED_COHERENCE = 0.54
 
 # Lower bound, below which a block inside the print is unrecoverable rather
 # than merely corrupted: its x-signature has no usable peak-to-valley swing at
 # all, so there is no ridge evidence to restore and filtering it would draw
 # ridges the image does not support. Placed at the fifth percentile of the
-# same clean-block distribution.
-UNRECOVERABLE_AMPLITUDE = 1.9
+# same captured-block distribution.
+UNRECOVERABLE_AMPLITUDE = 5.1
 
 # Section 2.6: an image whose recoverable area falls below this percentage of
 # the detected print is rejected as too corrupted to enhance.

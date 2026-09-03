@@ -1,5 +1,5 @@
 metric,description,direction,mean_before,mean_after,mean_delta,improved_pct,images
-ocl,"Orientation Certainty Level (Lim, Jiang & Yau 2002)",higher is better,0.8091757250011644,0.9586246578131492,0.14944893281198468,100.0,80
-coherence,Orientation coherence (Bazen & Gerez 2002),higher is better,0.6946916483342648,0.9142178479582072,0.21952619962394238,100.0,80
-gabor_quality,"Gabor-response quality (Shen, Kot & Koo 2001)",higher is better,426.25441005311166,637.1382292647071,210.88381921159552,100.0,80
-valid_ridge_area_pct,"Valid ridge area, per cent of foreground",higher is better,75.34725951753592,89.52056079128928,14.173301273753385,98.75,80
+ocl,"Orientation Certainty Level (Lim, Jiang & Yau 2002)",higher is better,0.8091757250011644,0.9496191389525311,0.1404434139513666,100.0,80
+coherence,Orientation coherence (Bazen & Gerez 2002),higher is better,0.6946916483342648,0.8949525509029627,0.20026090256869794,100.0,80
+gabor_quality,"Gabor-response quality (Shen, Kot & Koo 2001)",higher is better,426.25441005311166,625.2571663223268,199.00275626921524,100.0,80
+valid_ridge_area_pct,"Valid ridge area, per cent of foreground",higher is better,75.34725951753592,87.25762851863917,11.910369001103254,98.75,80

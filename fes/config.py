@@ -63,7 +63,7 @@ class Tunables:
     # M4. How far the finished mask is grown back at the print boundary.
     segment_grow: int = 4
     # M4. x-signature amplitude below which a region is beyond recovery.
-    unrecoverable_amplitude: float = 1.9
+    unrecoverable_amplitude: float = 5.1
 
     def replace(self, **changes):
         """A copy with some values changed, for the interface controls."""
@@ -80,7 +80,7 @@ TUNABLE_CONTROLS = [
     ("block_size", "Block size", 8, 32, 8, True),
     ("denoise_strength", "Denoise strength", 0.0, 20.0, 1.0, False),
     ("segment_grow", "Boundary growth", 0, 16, 2, True),
-    ("unrecoverable_amplitude", "Unrecoverable below", 0.0, 8.0, 0.5, False),
+    ("unrecoverable_amplitude", "Unrecoverable below", 0.0, 15.0, 0.5, False),
 ]
 
 
