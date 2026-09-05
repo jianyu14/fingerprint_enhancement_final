@@ -73,8 +73,16 @@ WELL_DEFINED_COHERENCE = 0.54
 # Lower bound, below which a block inside the print is unrecoverable rather
 # than merely corrupted: its x-signature has no usable peak-to-valley swing at
 # all, so there is no ridge evidence to restore and filtering it would draw
-# ridges the image does not support. Placed at the fifth percentile of the
-# same captured-block distribution.
+# ridges the image does not support.
+#
+# The value is the fifth percentile of the captured-block distribution of
+# FVC2004 DB1. The four databases differ by a lot at that percentile - DB1
+# 5.40, DB2 3.45, DB3 2.98, DB4 0.89 - so one absolute value cannot sit at the
+# same percentile in all of them, and on DB2 and DB4 it therefore rejects far
+# more than the intended five per cent. Keeping it absolute means a block is
+# judged by one fixed rule in every database, which is what makes the reported
+# figures comparable; the cost is being stricter on the sensors whose
+# responses are weaker. Re-derive it for one database with "run.py calibrate".
 UNRECOVERABLE_AMPLITUDE = 5.1
 
 # Section 2.6: an image whose recoverable area falls below this percentage of
@@ -250,6 +258,16 @@ def region_mask(mask, amplitude_blocks, coherence_blocks, frequency_valid,
     # A block can lie inside the print and still be beyond recovery, which is
     # the distinction the paper draws. Those areas are excluded from filtering
     # rather than being given ridges on no evidence.
+    #
+    # Coherence was tried as a second required condition here, so that a dry
+    # print - broken ridges, weak x-signature, but a perfectly clear ridge
+    # direction - would not be written off. It made the result worse and was
+    # removed: in a flat background the structure tensor has almost no energy,
+    # so its coherence ratio is numerically unstable and runs high, and
+    # requiring low coherence therefore stopped this rule from clearing the
+    # background that segmentation had wrongly admitted. Ridge support on DB3
+    # fell from 96.6 to 90.6 per cent. The same instability is why coherence
+    # is not used in segment() either.
     hopeless = inside & (amplitude_blocks < unrecoverable)
 
     block_map = np.where(inside, RECOVERABLE, UNRECOVERABLE).astype(np.uint8)
@@ -273,8 +291,12 @@ def region_mask(mask, amplitude_blocks, coherence_blocks, frequency_valid,
               & (amplitude_px >= WELL_DEFINED_AMPLITUDE)
               & (coherence_px >= WELL_DEFINED_COHERENCE)
               & frequency_px] = WELL_DEFINED
-    pixel_map[inside_px & (amplitude_px < UNRECOVERABLE_AMPLITUDE)] = \
-        UNRECOVERABLE
+    # The same test as the block map above, and it must use the
+    # ``unrecoverable`` argument rather than the module constant: this is the
+    # map the Gabor stage is actually masked with, so reading the constant
+    # here made the interface's "unrecoverable below" control change the
+    # reported statistics while leaving the image it produced untouched.
+    pixel_map[inside_px & (amplitude_px < unrecoverable)] = UNRECOVERABLE
 
     pixel_map = _close_small_gaps(pixel_map, inside_px)
 
