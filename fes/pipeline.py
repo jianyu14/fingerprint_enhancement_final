@@ -40,6 +40,14 @@ from .shared import dataset
 from .shared.calibration import calibrate
 
 
+def _in_print_pct(block_flags, mask, block):
+    """Percentage of the blocks inside the print for which a flag is set."""
+    inside = m4.block_mean(mask, *block_flags.shape) > 127
+    if not inside.any():
+        return 0.0
+    return 100.0 * float(block_flags[inside].mean())
+
+
 def run_file(path, cfg=None, want_stages=False):
     """Read an image from disk, calibrate it, and run the pipeline.
 
@@ -114,7 +122,13 @@ def run(image, cfg=None, want_stages=False):
         "coherence_blocks": field["coherence_blocks"],
         "wavelength_map": wavelength_map,
         "wavelength": freq["median_wavelength"],
-        "frequency_valid_pct": 100.0 * float(freq["valid"].mean()),
+        # Measured over the blocks inside the detected print, not over the
+        # whole frame. Averaged over the frame the figure is bounded by the
+        # print coverage - a flawless DB1 capture whose print fills 11 per
+        # cent of the canvas could never read above 11 per cent - which made
+        # it look like a difficulty score when it was mostly reporting how
+        # much of the frame the finger happened to occupy.
+        "frequency_valid_pct": _in_print_pct(freq["valid"], mask, block),
         "block": block,
         "tunables": tune,
         "mask": mask,
@@ -145,7 +159,7 @@ def run(image, cfg=None, want_stages=False):
             ("3. Ridge frequency", m3.visualise(freq["wavelength_blocks"],
                                                 image.shape),
              f"{freq['median_wavelength']:.1f} px, "
-             f"{100 * freq['valid'].mean():.0f}% measured"),
+             f"{_in_print_pct(freq['valid'], mask, block):.0f}% measured"),
             ("4. Region mask", m4.region_overlay(region_pixels),
              f"{region_stats['well_defined_pct']:.0f}% good, "
              f"{region_stats['recoverable_pct']:.0f}% recover"),
