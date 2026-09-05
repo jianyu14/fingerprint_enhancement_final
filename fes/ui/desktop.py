@@ -90,6 +90,11 @@ _SETTING_HELP = {
 }
 
 
+# Width of the settings-name column, in characters: the longest label plus a
+# space, so adding a setting with a longer name widens the column by itself.
+_LABEL_WIDTH = max(len(spec[1]) for spec in TUNABLE_CONTROLS) + 1
+
+
 class PipelineApp:
     """The application window."""
 
@@ -332,8 +337,11 @@ class PipelineApp:
         holder.grid(row=row, column=column, sticky="ew", padx=6, pady=2)
         parent.grid_columnconfigure(column, weight=1)
 
+        # Sized from the longest label there is, so no name is clipped. A
+        # fixed 18 cut "Gabor envelope width" to "Gabor envelope widt" and
+        # took the last character off "Unrecoverable below".
         tk.Label(holder, text=label, bg=PANEL, fg=MUTE, font=("Segoe UI", 8),
-                 width=18, anchor="w").pack(side="left")
+                 width=_LABEL_WIDTH, anchor="w").pack(side="left")
 
         readout = tk.Label(holder, bg=PANEL2, fg=INK, font=("Consolas", 9),
                            width=6, anchor="center")
