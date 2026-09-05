@@ -223,22 +223,33 @@ class PipelineApp:
                     lambda e: canvas.itemconfigure(window, width=e.width))
         self._bind_wheel(canvas)
 
-        tk.Label(inner, text="INPUT  —  what went in", bg=BG, fg=ACCENT,
-                 font=("Segoe UI Semibold", 8)).pack(anchor="w", padx=6,
-                                                     pady=(6, 2))
-        self.input_view = tk.Label(inner, bg=BG)
-        self.input_view.pack(anchor="w", padx=4)
+        # Input on the left, output immediately to its right, so the capture
+        # and what the system made of it are read across in one line rather
+        # than one above the other.
+        band = tk.Frame(inner, bg=BG)
+        band.pack(anchor="w", fill="x", padx=2, pady=(6, 0))
 
-        tk.Label(inner, text="OUTPUT  —  what the system produced",
+        left = tk.Frame(band, bg=BG)
+        left.pack(side="left", anchor="n")
+        tk.Label(left, text="INPUT  —  what went in", bg=BG, fg=ACCENT,
+                 font=("Segoe UI Semibold", 8)).pack(anchor="w", padx=4,
+                                                     pady=(0, 2))
+        self.input_view = tk.Label(left, bg=BG)
+        self.input_view.pack(anchor="w", padx=2)
+
+        right = tk.Frame(band, bg=BG)
+        right.pack(side="left", anchor="n", padx=(14, 0))
+        tk.Label(right, text="OUTPUT  —  what the system produced",
                  bg=BG, fg=GOOD, font=("Segoe UI Semibold", 8)).pack(
-                     anchor="w", padx=6, pady=(10, 2))
+                     anchor="w", padx=4, pady=(0, 2))
+        self.output_view = tk.Label(right, bg=BG)
+        self.output_view.pack(anchor="w", padx=2)
+
         tk.Label(inner, text="The enhanced greyscale is the enhancement "
                  "itself, used for matching. The binary ridge map is derived "
-                 "from it and isolates the ridge structures.", bg=BG, fg=MUTE,
-                 font=("Segoe UI", 8), wraplength=520,
-                 justify="left").pack(anchor="w", padx=6, pady=(0, 3))
-        self.output_view = tk.Label(inner, bg=BG)
-        self.output_view.pack(anchor="w", padx=4)
+                 "from it and is the final result.", bg=BG, fg=MUTE,
+                 font=("Segoe UI", 8), wraplength=700,
+                 justify="left").pack(anchor="w", padx=6, pady=(3, 0))
 
         tk.Label(inner, text="THE COMPLETE PROCESS", bg=BG, fg=ACCENT,
                  font=("Segoe UI Semibold", 8)).pack(anchor="w", padx=6,
@@ -566,22 +577,19 @@ class PipelineApp:
 
     def _render_workspace(self, result):
         size = self._MAIN_PANEL
-        # The input sits beside the clean reference, so the degraded capture
-        # and what it should look like can be compared directly; the two
-        # outputs sit beneath them, against that pair.
-        top = [self._captioned(result["input"], "INPUT",
-                               "the image as captured", size)]
-        bottom = [
+        # The capture on the left, the two outputs immediately to its right,
+        # so all three are read across in one line at the same size.
+        capture = self._captioned(result["input"], "INPUT",
+                                  "the image as captured", size)
+        outputs = np.hstack([
             self._captioned(result["enhanced"], "ENHANCED (GREYSCALE)",
                             "the enhancement, for matching", size),
             self._captioned(result["binary"], "BINARY RIDGE MAP",
-                            "ridges isolated, for features", size)]
-        top_band = np.hstack(top)
-        bottom_band = np.hstack(bottom)
-        self._show(self.input_view, top_band,
-                   (top_band.shape[1], top_band.shape[0]))
-        self._show(self.output_view, bottom_band,
-                   (bottom_band.shape[1], bottom_band.shape[0]))
+                            "the final result", size)])
+        self._show(self.input_view, capture,
+                   (capture.shape[1], capture.shape[0]))
+        self._show(self.output_view, outputs,
+                   (outputs.shape[1], outputs.shape[0]))
 
         # The faithfulness check belongs in the application, not only in the
         # exported report; it was appearing in the PDF alone.
@@ -640,14 +648,12 @@ class PipelineApp:
             # No-reference quality of this image, measured on the capture and
             # again on the enhanced result. There is no clean counterpart of
             # an FVC capture, so nothing here is a full-reference score.
-            described = quality.describe()
             rows = []
             for name in quality.METRICS:
-                label, _direction = described[name]
                 before = self._quality[f"{name}_before"]
                 after = self._quality[f"{name}_after"]
                 delta = self._quality[f"{name}_delta"]
-                short = label.split(" (")[0]
+                short = quality.SHORT_NAME[name]
                 digits = 1 if name.endswith("_pct") else 3
                 rows.append((short,
                              f"{before:.{digits}f} → {after:.{digits}f}",
@@ -665,7 +671,7 @@ class PipelineApp:
                 line = tk.Frame(self.readings, bg=PANEL)
                 line.pack(fill="x", padx=10, pady=1)
                 tk.Label(line, text=label, bg=PANEL, fg=MUTE, anchor="w",
-                         font=("Segoe UI", 8), width=17).pack(side="left")
+                         font=("Segoe UI", 8), width=21).pack(side="left")
                 tk.Label(line, text=value, bg=PANEL, fg=colour, anchor="w",
                          font=("Consolas", 9)).pack(side="left")
 

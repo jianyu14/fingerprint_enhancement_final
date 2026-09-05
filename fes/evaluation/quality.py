@@ -272,6 +272,16 @@ def calibrate_valid_threshold(images, masks, percentile=25.0, block=BLOCK):
     return float(np.percentile(np.asarray(spreads), percentile))
 
 
+# Names short enough to fit a narrow readings column without being cut off.
+# The full names, with their citations, stay in describe() for the report.
+SHORT_NAME = {
+    "ocl": "Orientation certainty",
+    "coherence": "Orientation coherence",
+    "gabor_quality": "Gabor response",
+    "valid_ridge_area_pct": "Valid ridge area",
+}
+
+
 def describe():
     """Human-readable name and direction of each metric, for output headers."""
     return {

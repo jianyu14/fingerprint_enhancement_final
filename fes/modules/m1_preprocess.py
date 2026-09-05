@@ -43,12 +43,30 @@ Reference:
 import cv2
 import numpy as np
 
-# Impulse noise in this dataset sits at the extremes of the grey range.
+# Impulse detection. A pixel is impulse noise only if it disagrees with its
+# own neighbourhood: sitting at the extreme of the grey range is not by itself
+# evidence of anything. The FVC captures are mostly saturated white background
+# - 91 per cent of a typical DB1 frame is at or above the salt level, and
+# 99.6 per cent of those pixels deviate by five grey levels or less from their
+# local median - so a saturation-only test flags the whole background as noise
+# and, on the high-contrast thermal captures of DB3, flags the dark ridges too.
 _DARK_IMPULSE = 8         # pepper level: impulses saturate at black
 _BRIGHT_IMPULSE = 247     # salt level
-# A pixel is also treated as impulse if it deviates from its local median by
-# more than this, which catches impulses that are not fully saturated.
+# Deviation from the local median that marks a pixel as corrupted. Saturated
+# pixels are held to the lower threshold, since an impulse driven all the way
+# to black or white is more likely to be noise than a mid-grey outlier is.
 _MEDIAN_DEVIATION = 45
+_SATURATED_DEVIATION = 20
+
+# Block standard deviation at or below which a neighbourhood is treated as
+# carrying no signal at all, and so nothing to measure noise from.
+_FLAT_BLOCK_STD = 0.5
+
+# Immerkaer's noise-estimation mask: a difference of two Laplacians, which
+# cancels any locally linear intensity ramp and leaves the noise.
+_NOISE_MASK = np.array([[1.0, -2.0, 1.0],
+                        [-2.0, 4.0, -2.0],
+                        [1.0, -2.0, 1.0]], np.float32)
 
 # Hong-Wan-Jain normalisation targets (paper section 2.3, Fig. 6).
 _TARGET_MEAN = 100.0
@@ -94,14 +112,17 @@ def padding_mask(image, level=_DARK_IMPULSE, min_area_frac=0.001):
 def impulse_mask(image, padding=None):
     """Flag pixels corrupted by impulse (salt-and-pepper) noise.
 
-    Two detectors are combined: saturation at either end of the grey range,
-    and a large deviation from the local 3x3 median. Padding pixels are
-    excluded so the black rotation wedge is not mistaken for noise.
+    Every detection requires disagreement with the local 3x3 median, because
+    a pixel that matches its neighbours is not corrupted however bright or
+    dark it is. Saturation at either end of the grey range lowers the
+    threshold rather than triggering the detection on its own. Padding pixels
+    are excluded so a dead sensor margin is not mistaken for noise.
     """
     median = cv2.medianBlur(image, 3)
     deviation = np.abs(image.astype(np.int16) - median.astype(np.int16))
-    flagged = ((image <= _DARK_IMPULSE) | (image >= _BRIGHT_IMPULSE) |
-               (deviation > _MEDIAN_DEVIATION))
+    saturated = (image <= _DARK_IMPULSE) | (image >= _BRIGHT_IMPULSE)
+    flagged = ((deviation > _MEDIAN_DEVIATION) |
+               (saturated & (deviation > _SATURATED_DEVIATION)))
     if padding is not None:
         flagged &= (padding == 0)
     return flagged.astype(np.uint8)
@@ -129,20 +150,41 @@ def switching_median(image, padding=None, passes=3):
 def estimate_noise_sigma(image, valid=None, block=8):
     """Estimate the additive noise level from the flattest blocks.
 
-    The standard deviation of a block containing ridges is dominated by the
-    ridges themselves, so a global estimate would be meaningless. A low
-    percentile of the block standard deviations samples the smooth background
-    instead, where the remaining spread is the noise.
+    Immerkaer's estimator (1996). The image is convolved with a 3x3 mask that
+    cancels any locally linear intensity ramp, so ridges and shading pass
+    through it almost unchanged and what remains is dominated by the noise.
+    The mean absolute response is then scaled to a standard deviation:
+
+        sigma = sqrt(pi / 2) * mean(|I * M|) / 6
+
+    Measuring the block standard deviation instead, as this function did
+    previously, does not work on these captures. Most of an FVC frame is
+    background written at a single saturated value with a standard deviation
+    of exactly zero, so the tenth percentile was zero on every image of all
+    four databases and the non-local means strength was silently pinned to its
+    lower clamp; excluding the flat blocks then left only blocks containing
+    ridges, whose spread is ridge contrast rather than noise.
+
+    Perfectly uniform neighbourhoods are excluded from the average for the
+    same reason: they carry no noise to measure and would only dilute it.
+
+    Reference:
+        J. Immerkaer, "Fast noise variance estimation", Computer Vision and
+        Image Understanding, 64(2), 1996, pp. 300-302.
     """
     img = image.astype(np.float32)
     mean = cv2.boxFilter(img, -1, (block, block))
     mean_square = cv2.boxFilter(img * img, -1, (block, block))
     std = np.sqrt(np.maximum(mean_square - mean * mean, 0.0))
+
+    live = std > _FLAT_BLOCK_STD
     if valid is not None:
-        std = std[valid > 0]
-    if std.size == 0:
+        live &= valid > 0
+    if not live.any():
         return 0.0
-    return float(np.percentile(std, 10))
+
+    response = np.abs(cv2.filter2D(img, -1, _NOISE_MASK))
+    return float(np.sqrt(np.pi / 2.0) * response[live].mean() / 6.0)
 
 
 def nlm_denoise(image, sigma):
