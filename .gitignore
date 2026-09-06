@@ -44,3 +44,7 @@ fes/outputs/figure_validation.png
 fes/outputs/quality_per_image.csv
 fes/outputs/quality_summary.csv
 fes/outputs/quality_ranking.csv
+
+# Run-time output at the repository root, written by "run.py enhance --out
+# outputs". Generated on demand, so it is not tracked.
+outputs/
