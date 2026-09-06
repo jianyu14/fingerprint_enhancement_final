@@ -158,10 +158,17 @@ that measure rose.
 
 | Database | Orientation certainty | Coherence | Gabor response | Valid ridge area (%) |
 |---|---|---|---|---|
-| **DB1_B** optical | 0.810 → 0.958 (100%) | 0.704 → 0.925 (100%) | 431.0 → 638.6 (100%) | 76.3 → 90.2 (96%) |
-| **DB2_B** optical | 0.750 → 0.948 (100%) | 0.629 → 0.909 (100%) | 152.4 → 463.6 (100%) | 15.2 → 82.2 (100%) |
-| **DB3_B** thermal | 0.802 → 0.957 (100%) | 0.699 → 0.917 (99%) | 580.1 → 578.3 (41%) | 75.3 → 75.4 (56%) |
-| **DB4_B** synthetic | 0.756 → 0.957 (100%) | 0.637 → 0.911 (100%) | 241.3 → 625.2 (100%) | 40.5 → 90.6 (100%) |
+| **DB1_B** optical | 0.804 → 0.954 (100%) | 0.695 → 0.919 (100%) | 412.4 → 609.5 (100%) | 72.3 → 87.1 (98%) |
+| **DB2_B** optical | 0.746 → 0.944 (100%) | 0.624 → 0.900 (100%) | 148.7 → 433.8 (100%) | 14.7 → 78.7 (100%) |
+| **DB3_B** thermal | 0.798 → 0.956 (100%) | 0.694 → 0.914 (99%) | 557.7 → 553.2 (36%) | 72.2 → 72.1 (55%) |
+| **DB4_B** synthetic | 0.749 → 0.953 (100%) | 0.630 → 0.904 (100%) | 234.4 → 597.1 (100%) | 39.1 → 88.3 (100%) |
+
+The absolute levels sit slightly below an earlier version of this table because
+the boundary growth was raised from 4 to 8. That admits more of the faint print
+periphery, and every measure is computed over the whole detected print, so a
+larger and harder measurement window lowers the score before and after alike.
+The alternative would have been to keep flattering numbers by measuring less of
+the print, which is the failure mode these measures exist to prevent.
 
 The two orientation measures improve on every image of every database, and
 they are the ones to weigh most heavily: they share no machinery with the
@@ -170,7 +177,7 @@ self-confirming.
 
 **DB3 is reported as measured, not as hoped.** On the thermal sweeping sensor
 the two Gabor-based measures do not improve across the database: the Gabor
-response falls slightly and rises on only 41% of images, and valid ridge area
+response falls slightly and rises on only 36% of images, and valid ridge area
 is flat. Its orientation certainty and coherence still improve on all 80 and
 79 of 80 respectively. A candidate explanation, stated as a hypothesis and not
 a finding, is that thermal sweep reconstruction produces directional
@@ -178,12 +185,13 @@ streaking, and a measure that rewards one strong orientation and weak others
 cannot tell a streak from a ridge, so removing sweep artefacts is recorded as
 a loss. This is discussed in section 4.2.2 of the report chapters.
 
-Two segmentation defects were found and fixed after this anomaly was first
-reported, and DB3 had by far the most to gain from both, so they were an
-obvious alternative explanation for it. They are not the explanation: the
-anomaly is essentially unchanged across the fixes, moving from 39% to 41% of
-images improving on the Gabor response. The streaking hypothesis therefore
-still stands, and it still stands only as a hypothesis.
+Four defects and settings were corrected after this anomaly was first
+reported, and DB3 had the most to gain from every one of them, so they were an
+obvious alternative explanation for it. None of them is the explanation: the
+anomaly is unchanged across all of them, moving 39%, 41%, 36% on the Gabor
+response as the segmentation was fixed, the padding excluded, the holes closed
+and the mask grown. The streaking hypothesis therefore still stands, and it
+still stands only as a hypothesis.
 
 None of these measures requires a reference: each is a property of the image
 itself.
@@ -202,7 +210,9 @@ examines the pixels the system chose to draw, so discarding a difficult region
 raises it. It is always reported beside **ridge coverage**, the share of the
 ridge visible in the capture that the output reproduces, which is what detects
 that. Over all 320 images the correlation between filtering less of the print
-and scoring higher on support is +0.32.
+and scoring higher on support is +0.38: the 36 images that filter under 70% of
+their visible ridge average 91.7% support, while the 134 that filter over 85%
+average 95.4%.
 
 The report chapters in `fes/docs` analyse twelve selected images in detail,
 chosen by a stated rule rather than by appearance; the table above is the
@@ -290,13 +300,13 @@ No noise is added anywhere. The images are used exactly as distributed.
   the largest limitation.** Ridge is lost in two places: some never enters the
   segmented print, and some enters it but is classified unrecoverable.
   Measured over all 320 images, the share of the visible ridge that is
-  detected, retained and filtered averages 91.5% on DB1, 79.9% on DB2, 75.0%
-  on DB3 and 78.6% on DB4; the worst single image retains 50.7%, 40 images
-  fall under 70%, and 208 of the 320 fall below 85%. Enlarging the mask was
-  tested and admitted more background than it recovered print, so the
-  conservative setting was kept, but the cost is real and is reported rather
-  than absorbed. Lowering the unrecoverable threshold in the interface is the
-  adjustment that recovers the most on a degraded capture.
+  detected, retained and filtered averages 92.9% on DB1, 81.3% on DB2, 77.0%
+  on DB3 and 80.1% on DB4; the worst single image retains 53.3%, 36 images
+  fall under 70%, and 186 of the 320 fall below 85%. Growing the mask further
+  recovers more of it but admits the faint periphery with it, so the boundary
+  growth is set at the point where that exchange turns bad rather than at the
+  point that maximises coverage. Raising it in the interface is the adjustment
+  that recovers the most on a capture whose edges matter.
 - This limitation is invisible to ridge support and visible in ridge coverage
   and in the quality measures, which is the reason those are reported the way
   they are above. Raising the unrecoverable threshold from 2.5 to 8.0 discards
