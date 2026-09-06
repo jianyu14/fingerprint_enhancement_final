@@ -62,6 +62,11 @@ _SATURATED_DEVIATION = 20
 # carrying no signal at all, and so nothing to measure noise from.
 _FLAT_BLOCK_STD = 0.5
 
+# Bounds applied to the automatic denoising strength only. See
+# automatic_strength for what they are and are not.
+_MIN_STRENGTH = 3.0
+_MAX_STRENGTH = 12.0
+
 # Immerkaer's noise-estimation mask: a difference of two Laplacians, which
 # cancels any locally linear intensity ramp and leaves the noise.
 _NOISE_MASK = np.array([[1.0, -2.0, 1.0],
@@ -187,16 +192,35 @@ def estimate_noise_sigma(image, valid=None, block=8):
     return float(np.sqrt(np.pi / 2.0) * response[live].mean() / 6.0)
 
 
-def nlm_denoise(image, sigma):
-    """Non-local means with a strength derived from the measured noise.
+def nlm_denoise(image, strength):
+    """Non-local means at the given filter strength.
 
-    A fixed strength would either under-clean the noisy levels or smear ridge
-    detail on the clean ones, so the filter parameter tracks the estimated
-    noise standard deviation.
+    The strength is used as given. It is NOT clamped here: this function
+    previously clipped its argument to [3, 12], which silently applied to a
+    value the user had typed as well as to the automatic estimate, so the
+    interface offered a range of 0 to 20 of which only 3 to 12 had any effect
+    and a setting of 0 quietly became 3 instead of switching the filter off.
+    Clamping belongs to the automatic estimate alone, in ``automatic_strength``.
     """
-    strength = float(np.clip(sigma, 3.0, 12.0))
-    return cv2.fastNlMeansDenoising(image, None, h=strength,
+    if strength <= 0:
+        return image.copy()
+    return cv2.fastNlMeansDenoising(image, None, h=float(strength),
                                     templateWindowSize=7, searchWindowSize=21)
+
+
+def automatic_strength(sigma):
+    """Filter strength to use when the interface is set to automatic.
+
+    The measured noise is used directly, held within bounds. The bounds are
+    guard rails on the estimate rather than derived quantities: the lower one
+    keeps a near-zero measurement from disabling the filter on an image that
+    does have some noise, and the upper one keeps a single wild measurement
+    from erasing ridge structure. Their effect was measured on the twelve
+    selected images and is reported in the documentation; the estimate falls
+    below the lower bound on the cleanest captures and above the upper bound
+    only on the thermal ones.
+    """
+    return float(np.clip(sigma, _MIN_STRENGTH, _MAX_STRENGTH))
 
 
 def contrast_stretch(image, valid=None, low_pct=2.0, high_pct=98.0):
@@ -273,8 +297,8 @@ def run(image, denoise_strength=None):
     work = _fill_padding(image, padding, valid)
     work = switching_median(work, padding)
     sigma = estimate_noise_sigma(work, valid)
-    work = nlm_denoise(work, sigma if denoise_strength is None
-                       else denoise_strength)
+    work = nlm_denoise(work, automatic_strength(sigma)
+                       if denoise_strength is None else denoise_strength)
     work = contrast_stretch(work, valid)
 
     return {
@@ -292,7 +316,8 @@ def stages(image):
     padding = padding_mask(image)
     valid = np.where(padding > 0, 0, 255).astype(np.uint8)
     switched = switching_median(_fill_padding(image, padding, valid), padding)
-    smoothed = nlm_denoise(switched, estimate_noise_sigma(switched, valid))
+    smoothed = nlm_denoise(
+        switched, automatic_strength(estimate_noise_sigma(switched, valid)))
     stretched = contrast_stretch(smoothed, valid)
     normalised = normalise(stretched, valid)
     return {

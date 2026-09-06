@@ -23,3 +23,6 @@ fes/outputs/*_binary.png
 fes/outputs/*_report.pdf
 fes/outputs/batch_report.pdf
 fes/outputs/video_*.mp4
+
+# Word lock files, written while a document is open
+~$*

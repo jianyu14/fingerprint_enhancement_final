@@ -171,9 +171,3 @@ def collect(root: str, databases: Optional[List[str]] = None) -> List[str]:
     for name in wanted:
         paths.extend(list_images(os.path.join(root, name)))
     return paths
-
-
-def summarise(root: str) -> Dict[str, int]:
-    """Image count per database, for reporting what a run covered."""
-    return {name: len(list_images(os.path.join(root, name)))
-            for name in list_databases(root)}

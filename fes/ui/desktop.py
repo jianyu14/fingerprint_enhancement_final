@@ -40,7 +40,6 @@ from ..config import DEFAULT_CONFIG, TUNABLE_CONTROLS, PipelineConfig
 from ..evaluation import quality
 from ..reporting import report
 from ..shared import dataset, detection
-from ..shared.calibration import calibrate
 
 BG = "#0F172A"
 PANEL = "#1E293B"
@@ -591,19 +590,6 @@ class PipelineApp:
             label.image = photo
         except Exception:
             label.configure(text="[preview unavailable]", fg=MUTE)
-
-    def _rows(self, rows):
-        """Stack rows of panels, padding short rows so the edges line up."""
-        width = max(sum(panel.shape[1] for panel in row) for row in rows)
-        stacked = []
-        for row in rows:
-            band = np.hstack(row)
-            if band.shape[1] < width:
-                band = cv2.copyMakeBorder(
-                    band, 0, 0, 0, width - band.shape[1],
-                    cv2.BORDER_CONSTANT, value=self._BGR_BG)
-            stacked.append(band)
-        return np.vstack(stacked)
 
     def _render_workspace(self, result):
         size = self._MAIN_PANEL
