@@ -26,3 +26,15 @@ fes/outputs/video_*.mp4
 
 # Word lock files, written while a document is open
 ~$*
+
+# Superseded report drafts. Only the current one is tracked.
+fes/docs/Completed_Report_Chapters.docx
+fes/docs/Report_Completion_Pack.docx
+fes/docs/Report_Chapters_Final.docx
+fes/docs/Report_Chapters_Final_v[0-3].docx
+
+# Figures regenerated on demand by "run.py figures". Only the one the README
+# embeds is tracked.
+fes/outputs/figure_pipeline_stages.png
+fes/outputs/figure_region_mask.png
+fes/outputs/figure_validation.png
