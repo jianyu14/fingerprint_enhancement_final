@@ -199,14 +199,34 @@ class PipelineApp:
         body = tk.Frame(tab, bg=BG)
         body.pack(fill="both", expand=True)
 
-        right = tk.Frame(body, bg=PANEL, width=270)
+        right = tk.Frame(body, bg=PANEL, width=292)
         right.pack(side="right", fill="y", padx=(8, 0))
         right.pack_propagate(False)
         tk.Label(right, text="READINGS", bg=PANEL, fg=ACCENT,
                  font=("Segoe UI Semibold", 9)).pack(anchor="w", padx=12,
                                                      pady=(10, 2))
-        self.readings = tk.Frame(right, bg=PANEL)
-        self.readings.pack(fill="both", expand=True, padx=4)
+
+        # The readings scroll on their own. There are now six groups of them
+        # and on a short window the last ones were simply unreachable.
+        holder = tk.Frame(right, bg=PANEL)
+        holder.pack(fill="both", expand=True)
+        reading_canvas = tk.Canvas(holder, bg=PANEL, highlightthickness=0)
+        reading_bar = ttk.Scrollbar(holder, orient="vertical",
+                                    command=reading_canvas.yview)
+        reading_canvas.configure(yscrollcommand=reading_bar.set)
+        reading_bar.pack(side="right", fill="y")
+        reading_canvas.pack(side="left", fill="both", expand=True)
+
+        self.readings = tk.Frame(reading_canvas, bg=PANEL)
+        reading_window = reading_canvas.create_window(
+            (0, 0), window=self.readings, anchor="nw")
+        self.readings.bind("<Configure>", lambda _e: reading_canvas.configure(
+            scrollregion=reading_canvas.bbox("all")))
+        reading_canvas.bind("<Configure>", lambda e:
+                            reading_canvas.itemconfigure(reading_window,
+                                                         width=e.width))
+        self._bind_wheel(reading_canvas)
+
         tk.Label(self.readings, text="Load an image to see the readings.",
                  bg=PANEL, fg=MUTE, font=("Segoe UI", 9),
                  wraplength=240).pack(padx=10, pady=10)
