@@ -154,10 +154,10 @@ no-reference measure computed on the same image before and after enhancement:
 
 | Measure | Direction | Before | After | Change | Improved |
 |---|---|---|---|---|---|
-| Orientation Certainty Level | higher better | 0.810 | 0.950 | +0.140 | 100% |
-| Orientation coherence | higher better | 0.695 | 0.895 | +0.200 | 100% |
-| Gabor-response quality | higher better | 426.5 | 620.3 | +193.8 | 100% |
-| Valid ridge area (%) | higher better | 75.4 | 87.0 | +11.5 | 96% |
+| Orientation Certainty Level | higher better | 0.810 | 0.958 | +0.148 | 100% |
+| Orientation coherence | higher better | 0.704 | 0.925 | +0.221 | 100% |
+| Gabor-response quality | higher better | 431.0 | 638.6 | +207.5 | 100% |
+| Valid ridge area (%) | higher better | 76.3 | 90.2 | +13.9 | 96% |
 
 Every metric improves on essentially every image, and none of them requires a
 reference: each is a property of the image itself.

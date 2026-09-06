@@ -75,15 +75,22 @@ WELL_DEFINED_COHERENCE = 0.54
 # all, so there is no ridge evidence to restore and filtering it would draw
 # ridges the image does not support.
 #
-# The value is the fifth percentile of the captured-block distribution of
-# FVC2004 DB1. The four databases differ by a lot at that percentile - DB1
-# 5.40, DB2 3.45, DB3 2.98, DB4 0.89 - so one absolute value cannot sit at the
-# same percentile in all of them, and on DB2 and DB4 it therefore rejects far
-# more than the intended five per cent. Keeping it absolute means a block is
-# judged by one fixed rule in every database, which is what makes the reported
-# figures comparable; the cost is being stricter on the sensors whose
-# responses are weaker. Re-derive it for one database with "run.py calibrate".
-UNRECOVERABLE_AMPLITUDE = 5.1
+# The fifth percentile of the captured-block amplitude distribution differs by
+# a lot between the four databases - DB1 5.40, DB2 3.45, DB3 2.98, DB4 0.89 -
+# because the amplitude is in arbitrary units that scale with sensor contrast.
+# One absolute value therefore cannot sit at the same percentile in all four.
+#
+# The value was 5.1, DB1's own fifth percentile, and on the weaker sensors it
+# rejected far more than the intended five per cent: measured over twelve
+# images per database, the share of visible ridge left inside the filtered
+# region was DB1 97.1, DB2 97.2, DB3 84.9 and DB4 82.3 per cent. At 2.5 those
+# become 99.5, 99.9, 97.2 and 99.1 per cent, for about one point of ridge
+# support (DB4 93.3 to 90.4, the others one point or less). The threshold is
+# kept absolute so that one fixed rule is applied everywhere and the reported
+# figures stay comparable between databases; 2.5 is the value at which no
+# database loses an appreciable amount of its visible ridge. Re-derive it for
+# a single database with "run.py calibrate".
+UNRECOVERABLE_AMPLITUDE = 2.5
 
 # Section 2.6: an image whose recoverable area falls below this percentage of
 # the detected print is rejected as too corrupted to enhance.
@@ -176,11 +183,22 @@ def _clean_mask(mask, block, valid=None, grow=SEGMENT_GROW):
         largest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
         mask = np.where(labels == largest, 255, 0).astype(np.uint8)
 
-    # Fill interior holes by flooding the background inwards from the border.
-    flood = mask.copy()
-    border = np.zeros((mask.shape[0] + 2, mask.shape[1] + 2), np.uint8)
-    cv2.floodFill(flood, border, (0, 0), 255)
-    mask = mask | cv2.bitwise_not(flood)
+    # Fill interior holes: a hole is a background region that does not reach
+    # the frame edge. Flooding from the single corner (0, 0) instead, as this
+    # did previously, is only correct while every background region is
+    # connected to that corner. A print spanning the frame from top to bottom
+    # cuts the background in two, and the half not containing the corner was
+    # then filled as though it were an interior hole: on DB1 110_1 the mask
+    # grew from 28.4 to 68.0 per cent of the frame in this one step, swallowing
+    # the whole blank right-hand side. Testing each background component
+    # against the frame edge has no such dependence on where the seed sits.
+    inverse = cv2.bitwise_not(mask)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(inverse, 4)
+    height, width = mask.shape
+    for index in range(1, count):
+        x, y, w, h = stats[index, :4]
+        if x > 0 and y > 0 and x + w < width and y + h < height:
+            mask[labels == index] = 255      # encircled, so a genuine hole
 
     if grow > 0:
         mask = cv2.dilate(mask, cv2.getStructuringElement(
