@@ -49,8 +49,8 @@ Everything is reached through `run.py`. There is one entry point, not several.
         flowchart.py         methodology flowchart
       ui/
         desktop.py           the application window
-      docs/                  the generated flowchart
-      outputs/               result figures and measured result tables
+      docs/                  flowchart, chapter figures, report chapters
+      outputs/               result figures
 
 Stage-specific parameters live with the stage that uses them, next to the
 reasoning and the measurements that justify them, rather than in a single
@@ -140,9 +140,9 @@ The interface shows both beside the input, and both are written by
 - **Ridge validation overlay** - shown in the workspace under "Is the result
   faithful?", and on its own page of the exported report. Enhanced ridges are drawn
   over the input in green where they follow a genuine ridge and red where they
-  do not, with a supported percentage. When the clean reference twin of the
-  print is available the comparison is made against that instead, and the
-  precision, recall and segmentation scores are reported.
+  do not, with a supported percentage. No comparison against a clean
+  reference is possible or attempted: a live-scan capture has no undegraded
+  counterpart, so the check is made against the capture itself.
 - **No-reference quality evaluation** - the `fes/evaluation` package,
   described below, plus optional NFIQ 2.0 and MINDTCT hooks.
 
@@ -162,12 +162,22 @@ no-reference measure computed on the same image before and after enhancement:
 Every metric improves on essentially every image, and none of them requires a
 reference: each is a property of the image itself.
 
+These four are published measures with citations, listed under Evaluation
+method below. The ridge-support percentage reported by the validation overlay
+is a separate check defined for this project, not a standard index: it asks
+whether the ridges drawn were present in the capture, which no measure
+computed on the output alone can answer. The report chapters in `fes/docs`
+analyse twelve selected images in detail; the table above is the whole-database
+run of the tool.
+
 Figures are produced by `python run.py figures`, and the methodology flowchart
 by `python run.py flowchart`.
 
 ## What the result files contain
 
-Three files in `fes/outputs`, produced by `run.py evaluate` and `run.py rank`:
+`run.py evaluate` and `run.py rank` write these into the output directory when
+they are run. They are generated on demand and are not kept in the repository,
+so the numbers can never fall behind the code:
 
 | File | What it is for |
 |---|---|

@@ -31,10 +31,16 @@ fes/outputs/video_*.mp4
 fes/docs/Completed_Report_Chapters.docx
 fes/docs/Report_Completion_Pack.docx
 fes/docs/Report_Chapters_Final.docx
-fes/docs/Report_Chapters_Final_v[0-3].docx
+fes/docs/Report_Chapters_Final*.docx
 
 # Figures regenerated on demand by "run.py figures". Only the one the README
 # embeds is tracked.
 fes/outputs/figure_pipeline_stages.png
 fes/outputs/figure_region_mask.png
 fes/outputs/figure_validation.png
+
+# Result tables, written on demand by "run.py evaluate" and "run.py rank".
+# Generated data is not tracked, so it cannot fall behind the code.
+fes/outputs/quality_per_image.csv
+fes/outputs/quality_summary.csv
+fes/outputs/quality_ranking.csv
