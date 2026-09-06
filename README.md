@@ -300,8 +300,10 @@ No noise is added anywhere. The images are used exactly as distributed.
 - This limitation is invisible to ridge support and visible in ridge coverage
   and in the quality measures, which is the reason those are reported the way
   they are above. Raising the unrecoverable threshold from 2.5 to 8.0 discards
-  45% of the print, raises support from 92.4% to 96.2%, and lowers orientation
-  certainty from 0.939 to 0.881.
+  19.4% of the print, raises support from 94.9% to 96.2%, and lowers ridge
+  coverage from 65.0% to 53.2% and orientation certainty from 0.963 to 0.931.
+  At 15.0 it discards 57.1% and coverage falls to 28.3%, while support rises
+  again to 97.7% — support alone would call that the best setting of the six.
 - The enhanced ridges are slightly thicker than the captured ones, which is
   inherent to Gabor reconstruction at a fixed envelope width.
 - Areas where the ridge signal has been destroyed are classified
