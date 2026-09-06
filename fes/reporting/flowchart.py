@@ -304,6 +304,12 @@ def build():
               _W, 0.86)
     chart.add("to_b", "connector", *at(a, 11.5), "A", 0.50, 0.50)
 
+    # The batch side of the input decision. A decision symbol must have at
+    # least two labelled exits; previously this diamond had none at all and
+    # the arrow ran from "Select input source" straight through it.
+    chart.add("list", "process", a + 3.85, -3.2 * gap,
+              "List the images in the folder", 2.75)
+
     chart.add("error", "io", a - 4.1, -5.6 * gap, "Show error message", 2.5)
     chart.add("end_err", "terminator", a - 4.1, -6.8 * gap, "END", 2.0, 0.64)
 
@@ -319,36 +325,47 @@ def build():
               "M4b  Gabor filtering", _W, 0.86)
     chart.add("out1", "io", b - 1.80, -5.05 * gap, "Enhanced greyscale", 2.6)
     chart.add("out2", "io", b + 1.80, -5.05 * gap, "Binary ridge map", 2.6)
-    chart.add("detect", "process", *at(b, 6.25), "Detect contour and ridges")
-    chart.add("twin", "decision", *at(b, 7.5),
-              "Reference\ntwin found?", 2.9, 1.10)
-    chart.add("score", "process", b + 4.0, -7.5 * gap,
-              "Score against ground truth", 2.9)
-    chart.add("show", "io", *at(b, 8.75), "Display results and readings")
-    chart.add("adjust", "decision", *at(b, 10.0), "Adjust a\nsetting?",
+    chart.add("detect", "process", *at(b, 6.25),
+              "Detect contour and ridge objects")
+    # Evaluation is no-reference: both steps read the capture itself. There is
+    # no ground-truth branch, because an FVC capture has no clean counterpart.
+    chart.add("quality", "process", *at(b, 7.45),
+              "Measure quality before and after")
+    chart.add("verify", "process", *at(b, 8.65),
+              "Check ridges against the capture")
+    chart.add("show", "io", *at(b, 9.85), "Display results and readings")
+    chart.add("adjust", "decision", *at(b, 11.1), "Adjust a\nsetting?",
               2.6, 1.05)
-    chart.add("export", "document", *at(b, 11.25), "Save images and report",
+    chart.add("export", "document", *at(b, 12.35), "Save images and report",
               _W, 0.88)
-    chart.add("more", "decision", *at(b, 12.5), "More\nimages?", 2.6, 1.05)
-    chart.add("end", "terminator", *at(b, 13.65), "END", 2.1, 0.64)
+    chart.add("more", "decision", *at(b, 13.6), "More\nimages?", 2.6, 1.05)
+    chart.add("end", "terminator", *at(b, 14.75), "END", 2.1, 0.64)
 
     for pair in (("start", "launch"), ("launch", "source"),
-                 ("source", "read"), ("read", "valid"),
+                 ("source", "kind"), ("read", "valid"),
                  ("error", "end_err"), ("calib", "m1"), ("m1", "m2"),
                  ("m2", "m3"), ("m3", "to_b"), ("from_a", "m4a"),
-                 ("m4a", "accept"), ("detect", "twin"), ("show", "adjust"),
-                 ("export", "more")):
+                 ("m4a", "accept"), ("detect", "quality"),
+                 ("quality", "verify"), ("verify", "show"),
+                 ("show", "adjust"), ("export", "more")):
         chart.link(*pair)
 
-        chart.link("valid", "error", "No", "left-down")
+    # Both exits of the input decision, and both exits of the validity check.
+    chart.link("kind", "read", "Single image")
+    chart.link("kind", "list", "Folder", "right-left")
+    # The return lane has to clear the list block on its left and the M4b
+    # block, whose left edge sits at b - _W / 2 = 5.83, on its right.
+    chart.link("list", "read", None, "loop-right", lane=a + 5.55)
+    chart.link("valid", "error", "No", "left-down")
     chart.link("valid", "calib", "Yes")
+    # A rejected image is not a dead end: the run continues with the next one.
     chart.link("accept", "reject", "No", "right-left")
+    chart.link("reject", "more", None, "loop-right")
     chart.link("accept", "m4b", "Yes")
     chart.link("m4b", "out1", None, "fork")
     chart.link("m4b", "out2", None, "fork")
     chart.link("out1", "detect", None, "down-left")
     chart.link("out2", "detect", None, "down-right")
-    chart.link("twin", "show")
     chart.link("adjust", "export", "No")
     # Changing a setting re-runs the whole pipeline, not only the filtering.
     chart.link("adjust", "m1", "Yes", "loop-across", lane=b - 2.85)
@@ -417,11 +434,16 @@ _MODULES = {
     "m4": {
         "title": "M4  Region mask and Gabor filtering",
         "subtitle": "decides where filtering is justified, then filters",
+        # In the order the code performs them: the largest region is selected
+        # before the holes are filled, not after, and the boundary is grown
+        # and smoothed last.
         "steps": [
             ("process", "Score each block"),
             ("process", "Threshold the scores"),
-            ("process", "Clean and fill the mask"),
+            ("process", "Remove specks, bridge gaps"),
             ("process", "Keep the largest region"),
+            ("process", "Fill the encircled holes"),
+            ("process", "Grow and smooth the boundary"),
             ("process", "Classify the three regions"),
             ("process", "Build the filter bank"),
             ("process", "Choose a filter per pixel"),
@@ -477,7 +499,7 @@ def write(out_dir="docs"):
     written = []
 
     written.append(build().render(
-        os.path.join(out_dir, "flowchart.png"), size=(14.5, 12.0),
+        os.path.join(out_dir, "flowchart.png"), size=(14.5, 13.0),
         title="Fingerprint Enhancement System - system flowchart (Mode B)",
         subtitle="each member module is a predefined process; its internals "
                  "are shown in its own sub-flowchart"))
@@ -485,7 +507,7 @@ def write(out_dir="docs"):
     for key in _MODULES:
         chart, title, subtitle = build_module(key)
         written.append(chart.render(
-            os.path.join(out_dir, f"flowchart_{key}.png"), size=(8.0, 11.0),
+            os.path.join(out_dir, f"flowchart_{key}.png"), size=(8.0, 12.5),
             title=title, subtitle=subtitle, legend=_LEGEND_MODULE))
 
     for path in written:
