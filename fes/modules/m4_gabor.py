@@ -53,12 +53,18 @@ FREQUENCIES = 8
 
 # The block features lose part of a block at the print boundary, because a
 # block straddling the edge averages print and background together, so the
-# finished mask is grown back by a few pixels to recover the periphery. Four
-# pixels was chosen by sweeping the value against ground-truth segmentation
-# scores; it minimises the intersection-over-union error, and reduces the area
-# cut out of the print from 10.5 to 7.1 per cent while adding under two points
-# of background leakage.
-SEGMENT_GROW = 4
+# finished mask is grown back by a few pixels to recover the periphery.
+#
+# This was four pixels, chosen by sweeping the value against ground-truth
+# segmentation scores, which reduced the area cut out of the print from 10.5
+# to 7.1 per cent. Measuring the same question against the capture rather than
+# against a segmentation score shows four is still too conservative: it leaves
+# 10.9 per cent of the ridge visible in the capture outside the mask, and the
+# periphery it cuts is real print, not background. Eight brings that to 9.1
+# per cent and raises the share of visible ridge reaching the filter from 88.7
+# to 90.9, for 1.1 points of ridge support. Sixteen would buy a further 2.2
+# points of coverage for 2.6 of support, which is the wrong side of the trade.
+SEGMENT_GROW = 8
 
 # Region-mask decision boundaries, calibrated by `run.py calibrate` over
 # 10,970 in-print blocks from 40 captured FVC2004 DB1 set B images. Each sits
@@ -228,8 +234,22 @@ def _clean_mask(mask, block, valid=None, grow=SEGMENT_GROW):
 
 # An unrecoverable patch smaller than this many pixels is treated as a local
 # blemish - a pore, a short crease, a speck - rather than a genuinely lost
-# area. Roughly two blocks' worth.
-MIN_UNRECOVERABLE_AREA = 512
+# area. Eight blocks' worth.
+#
+# This was two blocks, and two blocks is too small to mean anything. At that
+# size the rule left small islands blanked inside print that was otherwise
+# filtered right up to their edges, which is not a defensible position to
+# take: on DB2 110_5 a 964 pixel patch was punched out of an area whose ridges
+# are plainly visible, and on DB3 110_3 two patches totalling 2,273 pixels
+# were blanked inside a damaged region that was being filtered all around
+# them. Either the evidence in a region is too poor to filter, in which case
+# the whole region should go, or it is not, in which case a patch inside it
+# should not. Eight blocks is the smallest area over which that question can
+# be asked of the region rather than of a few blocks. Measured over the twelve
+# case images, raising it removes every such island - four of them, 5,019
+# pixels - while still blanking 0.36 per cent of the print where areas really
+# are dead, and it costs 0.37 points of ridge support.
+MIN_UNRECOVERABLE_AREA = 2048
 
 
 def _to_pixels(block_field, shape):

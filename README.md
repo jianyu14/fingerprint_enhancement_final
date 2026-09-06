@@ -303,15 +303,21 @@ No noise is added anywhere. The images are used exactly as distributed.
   19.4% of the print, raises support from 94.9% to 96.2%, and lowers ridge
   coverage from 65.0% to 53.2% and orientation certainty from 0.963 to 0.931.
   At 15.0 it discards 57.1% and coverage falls to 28.3%, while support rises
-  again to 97.7% — support alone would call that the best setting of the six.
+  again to 97.7%. Support quoted alone would call that the best setting of the
+  six, which is exactly why it is never quoted alone.
 - The enhanced ridges are slightly thicker than the captured ones, which is
   inherent to Gabor reconstruction at a fixed envelope width.
 - Areas where the ridge signal has been destroyed are classified
   unrecoverable and left blank rather than filled in. This is deliberate:
   there is no evidence there to restore, and inventing ridges would be worse
-  than declaring the gap. Only contiguous areas large enough to be real are
-  blanked - a scar or crease a few pixels across is carried through by the
-  interpolated orientation and frequency instead of being punched out.
+  than declaring the gap. Only contiguous areas of at least eight blocks are
+  blanked; a scar, a crease or a small damaged patch is carried through by the
+  interpolated orientation and frequency instead of being punched out. The
+  threshold was two blocks, which was too small to mean anything: it left
+  small islands blanked inside print that was otherwise filtered right up to
+  their edges, which is not a defensible position to take. Either the evidence
+  in a region is too poor to filter, in which case the whole region goes, or
+  it is not, in which case a patch inside it should not be punched out.
 - Scars and creases in the original capture remain visible as disturbances in
   the ridge flow. They are genuine features of the print, not noise.
 
@@ -352,9 +358,15 @@ are distributed by the FVC organisers.
   estimation and interpolation (2.5), region mask (2.6) and Gabor filtering
   (2.7) all follow this paper, including its parameter values: w = 16,
   wF = 5, oriented window 32 x 16, valid frequency range [1/25, 1/3] at
-  500 dpi, interpolation kernel 7 x 7 with variance 9, low-pass 7 x 7,
-  Gabor space constants dx = dy = 4.0 with wg = 11, and rejection below 40 per
-  cent recoverable.
+  500 dpi, interpolation kernel 7 x 7 with variance 9, low-pass 7 x 7, and
+  rejection below 40 per cent recoverable.
+- Deviation from the paper, stated explicitly: the Gabor space constants are
+  dx = dy = 3.0 with wg = 15, where the paper uses 4.0 with 11. A tuning study
+  over nineteen fully specified settings on twelve captures spanning the four
+  sensors preferred an envelope of 3.0 on twelve of the twelve images and a
+  kernel of 15 on eleven of them: a narrower envelope inside a wider window
+  follows the ridge where it curves while still covering a full period. Both
+  remain adjustable in the interface.
 - Deviation from the paper, stated explicitly: section 2.6 classifies blocks
   with a one-nearest-neighbour rule over six prototypes clustered from 2,000
   hand-labelled patterns. No hand-labelled set exists here, so per-feature

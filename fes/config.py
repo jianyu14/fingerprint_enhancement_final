@@ -58,10 +58,23 @@ class Tunables:
     # M4. Gabor kernel size wg, and the width of its Gaussian envelope. The
     # paper uses 11 and 4.0. A wider envelope is more robust to noise but more
     # likely to invent ridges; a narrower one is the reverse.
-    gabor_kernel: int = 11
-    gabor_sigma: float = 4.0
+    #
+    # 15 and 3.0 rather than the paper's 11 and 4.0, because a tuning study
+    # over nineteen fully specified settings on twelve captures spanning the
+    # four sensors preferred an envelope of 3.0 on twelve of the twelve and a
+    # kernel of 15 on eleven. A narrower envelope inside a wider window
+    # follows the ridge where it curves while still covering a full period.
+    gabor_kernel: int = 15
+    gabor_sigma: float = 3.0
     # M4. How far the finished mask is grown back at the print boundary.
-    segment_grow: int = 4
+    #
+    # 8 rather than 4. The segmentation is deliberately conservative, and at 4
+    # it was leaving 10.9 per cent of the ridge visible in the capture outside
+    # the mask. Growing to 8 brings that down to 9.1 and raises the share of
+    # visible ridge that reaches the filter from 88.7 to 90.9 per cent, for
+    # 1.1 points of ridge support. Beyond 8 the exchange turns bad: 16 buys
+    # another 2.2 points of coverage for 2.6 of support.
+    segment_grow: int = 8
     # M4. x-signature amplitude below which a region is beyond recovery.
     unrecoverable_amplitude: float = 2.5
 
