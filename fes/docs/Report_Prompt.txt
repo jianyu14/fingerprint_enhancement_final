@@ -56,7 +56,7 @@ four sequential member-owned modules integrated into one pipeline:
   M4 Region mask+Gabor  Otsu segmentation on x-signature amplitude plus
                         darkness, morphological cleaning, three-region
                         classification, 16x8 even-symmetric Gabor bank,
-                        Otsu binarisation
+                        binarisation by the sign of the zero-mean response
   Shared                640x480 calibration, connected-component labelling,
                         border-following object detection
   Evaluation            four no-reference quality measures plus a ridge
