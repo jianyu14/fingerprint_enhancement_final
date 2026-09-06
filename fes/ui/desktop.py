@@ -652,6 +652,7 @@ class PipelineApp:
             result["preprocessed"], result["binary"],
             (result["region_map"] > 0).astype(np.uint8) * 255,
             DEFAULT_CONFIG.detection, pixel_mm)
+        tune = result.get("tunables", DEFAULT_CONFIG.tunables)
         groups = [
             ("Ridge structure", [
                 ("Ridge spacing",
@@ -663,6 +664,14 @@ class PipelineApp:
             ("Image quality", [
                 ("Noise level",
                  f"sigma {result['noise_sigma']:.1f}", INK),
+                # "auto" on the control is not a value, so show what it
+                # resolved to for this image: the measured noise, held
+                # between the same bounds nlm_denoise applies.
+                ("Denoise strength used",
+                 (f"{tune.denoise_strength:g}"
+                  if tune.denoise_strength is not None else
+                  f"auto -> {min(12.0, max(3.0, result['noise_sigma'])):.1f}"),
+                 INK),
                 ("Impulse repaired",
                  f"{result['impulse_pct']:.1f}% of pixels", INK),
             ]),
