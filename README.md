@@ -6,12 +6,14 @@ Hong, Wan and Jain (1998). Four member-owned modules are integrated into one
 working application with a desktop interface, batch processing, PDF reporting
 and a measured no-reference quality evaluation.
 
-The system is evaluated on the **FVC** fingerprint databases (FVC2000,
-FVC2002, FVC2004 - there is no FVC2001 or FVC2003). These are real live-scan
-captures, so no image has a clean counterpart and **no full-reference metric
-is used anywhere**: PSNR, SSIM and MSE are not applicable and are not
-implemented. Quality is measured with no-reference metrics computed on each
-image before and after enhancement.
+The system is evaluated on **all four databases of FVC2004 set B**, which cover
+an optical sensor, a second optical sensor at a different size, a thermal
+sweeping sensor and a synthetic generator. The loader reads any database in
+the FVC layout; the per-database capture resolutions it knows are FVC2004's.
+These are real live-scan captures, so no image has a clean counterpart and
+**no full-reference metric is used anywhere**: PSNR, SSIM and MSE are not
+applicable and are not implemented. Quality is measured with no-reference
+metrics computed on each image before and after enhancement.
 
 BMDS2133 Image Processing, Tunku Abdul Rahman University of Management and
 Technology.
@@ -148,27 +150,56 @@ The interface shows both beside the input, and both are written by
 
 ## Results
 
-Measured over all 80 images of FVC2004 DB1 set B
+Measured over all 320 images of FVC2004 set B, 80 per database
 (`python run.py evaluate --root <FVC2004> --database DB1_B`). Every value is a
-no-reference measure computed on the same image before and after enhancement:
+no-reference measure computed on the same image before and after enhancement.
+Higher is better throughout. "Improved" is the share of the 80 images on which
+that measure rose.
 
-| Measure | Direction | Before | After | Change | Improved |
-|---|---|---|---|---|---|
-| Orientation Certainty Level | higher better | 0.810 | 0.958 | +0.148 | 100% |
-| Orientation coherence | higher better | 0.704 | 0.925 | +0.221 | 100% |
-| Gabor-response quality | higher better | 431.0 | 638.6 | +207.5 | 100% |
-| Valid ridge area (%) | higher better | 76.3 | 90.2 | +13.9 | 96% |
+| Database | Orientation certainty | Coherence | Gabor response | Valid ridge area (%) |
+|---|---|---|---|---|
+| **DB1_B** optical | 0.810 → 0.958 (100%) | 0.704 → 0.925 (100%) | 431.0 → 638.6 (100%) | 76.3 → 90.2 (96%) |
+| **DB2_B** optical | 0.749 → 0.947 (100%) | 0.628 → 0.903 (99%) | 152.0 → 463.2 (100%) | 15.2 → 81.6 (100%) |
+| **DB3_B** thermal | 0.806 → 0.954 (100%) | 0.703 → 0.916 (100%) | 581.7 → 577.6 (39%) | 75.8 → 75.3 (50%) |
+| **DB4_B** synthetic | 0.746 → 0.954 (100%) | 0.628 → 0.910 (100%) | 230.8 → 600.7 (100%) | 38.5 → 85.7 (100%) |
 
-Every metric improves on essentially every image, and none of them requires a
-reference: each is a property of the image itself.
+The two orientation measures improve on every image of every database, and
+they are the ones to weigh most heavily: they share no machinery with the
+Gabor filtering that produces the output, so they are not partly
+self-confirming.
+
+**DB3 is reported as measured, not as hoped.** On the thermal sweeping sensor
+the two Gabor-based measures do not improve across the database: the Gabor
+response falls slightly and rises on only 39% of images, and valid ridge area
+is flat. Its orientation certainty and coherence still improve on all 80. A
+candidate explanation, stated as a hypothesis and not a finding, is that
+thermal sweep reconstruction produces directional streaking, and a measure
+that rewards one strong orientation and weak others cannot tell a streak from
+a ridge, so removing sweep artefacts is recorded as a loss. This is discussed
+in section 4.2.2 of the report chapters.
+
+None of these measures requires a reference: each is a property of the image
+itself.
 
 These four are published measures with citations, listed under Evaluation
-method below. The ridge-support percentage reported by the validation overlay
-is a separate check defined for this project, not a standard index: it asks
-whether the ridges drawn were present in the capture, which no measure
-computed on the output alone can answer. The report chapters in `fes/docs`
-analyse twelve selected images in detail; the table above is the whole-database
-run of the tool.
+method below. Each is computed over the whole detected print, so an area the
+system leaves blank stays inside the measurement window and drags the score
+down. They cannot be satisfied by processing less of the image, which is why
+they are quoted first.
+
+The **ridge support** percentage reported by the validation overlay is a
+separate check defined for this project, not a standard index: it asks whether
+the ridges drawn were present in the capture, which no measure computed on the
+output alone can answer. It is never quoted on its own, because it only
+examines the pixels the system chose to draw, so discarding a difficult region
+raises it. It is always reported beside **ridge coverage**, the share of the
+ridge visible in the capture that the output reproduces, which is what detects
+that. Over all 320 images the correlation between filtering less of the print
+and scoring higher on support is +0.24.
+
+The report chapters in `fes/docs` analyse twelve selected images in detail,
+chosen by a stated rule rather than by appearance; the table above is the
+whole-database run of the tool.
 
 Figures are produced by `python run.py figures`, and the methodology flowchart
 by `python run.py flowchart`.
@@ -204,7 +235,10 @@ enhancement:
 3. **Gabor-response quality** - the standard deviation of the responses of a
    Gabor bank across orientations, per block (Shen, Kot & Koo 2001).
 4. **Valid ridge area** - the share of foreground blocks whose Gabor response
-   spread clears a threshold calibrated on captured FVC2004 DB1 images.
+   spread clears a fixed threshold of 250, the 25th percentile of the spread
+   over 2,967 foreground blocks of twelve captured FVC2004 DB1 set B images.
+   It is absolute rather than per-image so the before and after figures stay
+   comparable.
 
 Two optional external measures run only if the NIST tools are installed, and
 are skipped with a message otherwise: **NFIQ 2.0** (ISO/IEC 29794-4) and the
@@ -226,8 +260,9 @@ be mistaken for labels supplied with the dataset.
 ## Scope
 
 The FVC set-B databases are the freely distributed subsets: ten subjects, eight
-impressions each, 80 images per database. FVC2004 DB1 set B is the primary
-database used here.
+impressions each, 80 images per database. All four FVC2004 set-B databases are
+used, and results are reported per database rather than pooled, because the
+four sensors behave differently.
 
 | Database | Size | Sensor | Resolution |
 |---|---|---|---|
@@ -244,9 +279,22 @@ No noise is added anywhere. The images are used exactly as distributed.
 
 ## Limitations
 
-- Part of the faint periphery of a print is cut from the mask, where ridge
-  evidence fades. Enlarging the mask was tested and admitted more background
-  than it recovered print, so the conservative setting was kept.
+- **The system does not detect the whole print on every capture, and this is
+  the largest limitation.** Ridge is lost in two places: some never enters the
+  segmented print, and some enters it but is classified unrecoverable.
+  Measured over all 320 images, the share of the visible ridge that is
+  detected, retained and filtered averages 91.5% on DB1, 79.3% on DB2, 73.5%
+  on DB3 and 77.1% on DB4; the worst single image retains 36.4%, and 218 of
+  the 320 fall below 85%. Enlarging the mask was tested and admitted more
+  background than it recovered print, so the conservative setting was kept,
+  but the cost is real and is reported rather than absorbed. Lowering the
+  unrecoverable threshold in the interface is the adjustment that recovers
+  the most on a degraded capture.
+- This limitation is invisible to ridge support and visible in ridge coverage
+  and in the quality measures, which is the reason those are reported the way
+  they are above. Raising the unrecoverable threshold from 2.5 to 8.0 discards
+  45% of the print, raises support from 92.4% to 96.2%, and lowers orientation
+  certainty from 0.939 to 0.881.
 - The enhanced ridges are slightly thicker than the captured ones, which is
   inherent to Gabor reconstruction at a fixed envelope width.
 - Areas where the ridge signal has been destroyed are classified
@@ -301,9 +349,14 @@ are distributed by the FVC organisers.
 - Deviation from the paper, stated explicitly: section 2.6 classifies blocks
   with a one-nearest-neighbour rule over six prototypes clustered from 2,000
   hand-labelled patterns. No hand-labelled set exists here, so per-feature
-  boundaries were calibrated instead against 13,690 in-print blocks taken from
-  60 clean images of this dataset
-  (`python run.py calibrate`).
+  boundaries were calibrated instead against 10,970 in-print blocks taken from
+  40 captured FVC2004 DB1 set B images, each boundary sitting at the tenth
+  percentile of that distribution (`python run.py calibrate`). The
+  unrecoverable threshold is the one exception: it is not DB1's own
+  percentile, because the x-signature amplitude scales with sensor contrast
+  and DB1's value rejected far too much on the weaker sensors. It is fixed at
+  2.5, the value at which no database loses an appreciable share of its
+  visible ridge.
 - No third-party fingerprint library is used. The system is built on OpenCV,
   NumPy, SciPy, scikit-image, Pillow, matplotlib and pandas only; every stage
   of the method is implemented in this codebase.
