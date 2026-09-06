@@ -86,6 +86,49 @@ def summarise_objects(objects: list, pixel_size_mm: float) -> dict:
     }
 
 
+def ridge_shape(denoised: np.ndarray, binary: np.ndarray, region: np.ndarray,
+                cfg: DetectionConfig, pixel_size_mm: float) -> dict:
+    """Measure how ridge-like the detected objects are, before and after.
+
+    Extent is the share of an object's bounding box that the object fills. A
+    ridge is a long thin stroke and fills little of its box; a smudge where
+    neighbouring ridges have merged fills most of it. Lower extent therefore
+    means the output is built of separated ridge strokes rather than blobs.
+
+    This is what the object detection contributes to the evaluation, and it is
+    not measurable by any of the four no-reference quality metrics: those read
+    gradient direction and filter response, neither of which says whether the
+    ridges are actually separated from one another. It is measured over the
+    same region twice - on a plain Otsu binarisation of the capture, and on the
+    system's own binary ridge map - so the comparison is like for like.
+
+    Object COUNT is deliberately not reported as a quality figure. Its
+    direction is not consistent: a dry capture over-fragments, so enhancement
+    lowers the count, while a thermal capture binarises into a few merged
+    masses, so enhancement raises it. Extent moves the same way on both.
+    """
+    inside = region > 0
+    values = denoised[inside]
+    if values.size == 0:
+        return {"extent_before": 0.0, "extent_after": 0.0,
+                "count_before": 0, "count_after": 0, "mean_area_mm2": 0.0}
+
+    threshold, _ = cv2.threshold(values.reshape(-1, 1), 0, 255,
+                                 cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    naive = np.where(denoised >= threshold, 255, 0).astype(np.uint8)
+
+    def measure(image):
+        scoped = np.where(inside, image, 255).astype(np.uint8)
+        return summarise_objects(detect_ridge_structures(scoped, cfg),
+                                 pixel_size_mm)
+
+    before, after = measure(naive), measure(binary)
+    return {"extent_before": before["mean_extent"],
+            "extent_after": after["mean_extent"],
+            "count_before": before["count"], "count_after": after["count"],
+            "mean_area_mm2": after["mean_area_mm2"]}
+
+
 def draw_detections(image: np.ndarray, foreground: dict,
                     objects: list = None, max_draw: int = 60) -> np.ndarray:
     """Render the print contour, its bounding box, and the ridge boxes."""

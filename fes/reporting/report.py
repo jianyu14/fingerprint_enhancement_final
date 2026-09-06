@@ -273,6 +273,66 @@ def _page_validation(pdf, result, overlay, agreement):
     plt.close(figure)
 
 
+def _page_detection(pdf, result):
+    """The detected print region and ridge objects, with what they measure."""
+    from ..config import DEFAULT_CONFIG
+    from ..shared import detection
+
+    figure = plt.figure(figsize=_A4_PORTRAIT)
+    _heading(figure, "Object detection",
+             "the print contour and the isolated ridge structures")
+
+    pixel_mm = result["calibration"]["pixel_size_mm"]
+    foreground = detection.detect_foreground(result["mask"])
+    objects = detection.detect_ridge_structures(result["binary"],
+                                                DEFAULT_CONFIG.detection)
+    canvas = detection.draw_detections(result["enhanced"], foreground, objects)
+    summary = detection.summarise_objects(objects, pixel_mm)
+    shape = detection.ridge_shape(
+        result["preprocessed"], result["binary"],
+        (result["region_map"] > 0).astype(np.uint8) * 255,
+        DEFAULT_CONFIG.detection, pixel_mm)
+
+    axes = figure.add_axes([0.08, 0.52, 0.40, 0.38])
+    _show(axes, result["input"], "Input", None)
+    axes = figure.add_axes([0.52, 0.52, 0.40, 0.38])
+    _show(axes, canvas, "Detected region and ridges",
+          "green contour  ·  blue bounding box  ·  orange ridge objects")
+
+    x, y, width, height = foreground["bbox"]
+    direction = ("more ridge-like"
+                 if shape["extent_after"] < shape["extent_before"]
+                 else "more blob-like")
+    rows = [
+        ("Bounding box", f"({x}, {y}), {width} x {height} px",
+         "the region the system enhanced"),
+        ("Physical size",
+         f"{width * pixel_mm:.1f} x {height * pixel_mm:.1f} mm",
+         "from the capture resolution"),
+        ("Ridge objects detected", f"{summary['count']}",
+         "isolated ridge structures"),
+        ("Mean object area", f"{summary['mean_area_mm2']:.4f} mm2",
+         "average size of one ridge"),
+        ("Mean object perimeter", f"{summary['mean_perimeter_mm']:.3f} mm",
+         "average outline length"),
+        ("Object shape (extent)",
+         f"{shape['extent_before']:.3f} -> {shape['extent_after']:.3f}",
+         direction),
+    ]
+    _table(figure, rows, top=0.42)
+
+    figure.text(0.5, 0.13,
+                "Extent is the share of an object's bounding box that the "
+                "object fills. A ridge is a thin stroke and fills little of "
+                "its box; merged ridges fill most of it, so a fall in extent "
+                "means the output is built of separated ridge strokes. It is "
+                "measured on a plain binarisation of the capture and again on "
+                "the ridge map, over the same region.",
+                ha="center", fontsize=8.5, color=_MUTED, wrap=True)
+    pdf.savefig(figure)
+    plt.close(figure)
+
+
 def _page_method(pdf, result):
     """What each module did, and the settings this run used."""
     figure = plt.figure(figsize=_A4_PORTRAIT)
@@ -318,6 +378,7 @@ def export_single(result, name, out_path, overlay=None, agreement=None,
         _page_regions(pdf, result, name)
         if overlay is not None:
             _page_validation(pdf, result, overlay, agreement or 0.0)
+        _page_detection(pdf, result)
         _page_method(pdf, result)
     return out_path
 

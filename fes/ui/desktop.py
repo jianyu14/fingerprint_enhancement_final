@@ -624,6 +624,12 @@ class PipelineApp:
 
         stats = result["region_stats"]
         pixel_mm = result["calibration"]["pixel_size_mm"]
+        # What the object detection contributes to the measurements, rather
+        # than only to its own tab: are the ridges separated strokes or blobs?
+        shape = detection.ridge_shape(
+            result["preprocessed"], result["binary"],
+            (result["region_map"] > 0).astype(np.uint8) * 255,
+            DEFAULT_CONFIG.detection, pixel_mm)
         groups = [
             ("Ridge structure", [
                 ("Ridge spacing",
@@ -637,6 +643,15 @@ class PipelineApp:
                  f"sigma {result['noise_sigma']:.1f}", INK),
                 ("Impulse repaired",
                  f"{result['impulse_pct']:.1f}% of pixels", INK),
+            ]),
+            ("Ridge objects", [
+                ("Shape (lower is better)",
+                 f"{shape['extent_before']:.3f} → {shape['extent_after']:.3f}",
+                 GOOD if shape["extent_after"] < shape["extent_before"]
+                 else WARN),
+                ("Objects detected", f"{shape['count_after']}", INK),
+                ("Mean object area",
+                 f"{shape['mean_area_mm2']:.3f} mm2", INK),
             ]),
             ("Print region", [
                 ("Coverage",
