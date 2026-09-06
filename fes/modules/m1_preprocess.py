@@ -273,11 +273,20 @@ def _fill_padding(image, padding, valid):
     return work
 
 
-def run(image, denoise_strength=None):
+def run(image, denoise_strength=None, content=None):
     """Full preprocessing.
 
     ``denoise_strength`` overrides the automatic non-local means strength;
     None estimates it from the measured noise, which is the default.
+
+    ``content`` is 255 where the frame holds real capture and 0 in the border
+    the calibration added to reach the common grid. That border is bright, so
+    ``padding_mask`` cannot find it - it searches for a dead sensor margin near
+    grey level 0 - and it has to be supplied by the caller instead. Without it
+    the padding was counted as captured data by every measurement taken over
+    the valid region: the noise estimate, the contrast stretch percentiles,
+    the normalisation statistics and, most damagingly, the segmentation
+    threshold in M4.
 
     Returns a dictionary, so that the later stages can use the validity
     information this stage recovers and not just the cleaned pixels:
@@ -290,6 +299,9 @@ def run(image, denoise_strength=None):
         impulse_pct  percentage of pixels repaired by the switching median
     """
     padding = padding_mask(image)
+    if content is not None:
+        padding = np.maximum(padding, np.where(content > 0, 0, 255)
+                             .astype(np.uint8))
     valid = np.where(padding > 0, 0, 255).astype(np.uint8)
 
     impulse_pct = 100.0 * float(impulse_mask(image, padding).mean())

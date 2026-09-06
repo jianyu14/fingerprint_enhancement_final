@@ -78,7 +78,29 @@ def scale(image: np.ndarray, cfg: CalibrationConfig) -> tuple:
                      dtype=image.dtype)
     canvas[offset_y:offset_y + new_height,
            offset_x:offset_x + new_width] = resized
-    return canvas, (offset_x, offset_y)
+    return canvas, (offset_x, offset_y), (new_width, new_height)
+
+
+def content_mask(shape: tuple, offset: tuple, size: tuple) -> np.ndarray:
+    """255 where the calibrated frame holds capture, 0 in the padding.
+
+    The padding this marks is bright, not dark, so ``m1.padding_mask`` cannot
+    find it: that function looks for a dead sensor margin near grey level 0.
+    Nothing downstream could distinguish the padded border from a genuinely
+    white background without being told, and the consequence of not telling it
+    was measurable. The padding is a third to a half of the frame on every
+    database whose capture is not already 640 by 480 - DB2 30 per cent, DB4 45,
+    DB3 55 - and those blocks were taking part in the segmentation statistics
+    and in its Otsu threshold, dragging the split away from print against
+    background and towards padding against everything else. On DB3 the
+    threshold moved from 89 to 157 once the padding was excluded, and the
+    share of the capture admitted as print fell from 91.9 to 57.8 per cent.
+    """
+    offset_x, offset_y = offset
+    width, height = size
+    mask = np.zeros(shape[:2], np.uint8)
+    mask[offset_y:offset_y + height, offset_x:offset_x + width] = 255
+    return mask
 
 
 def calibrate(image: np.ndarray, cfg: CalibrationConfig) -> dict:
@@ -88,11 +110,13 @@ def calibrate(image: np.ndarray, cfg: CalibrationConfig) -> dict:
     and the dashboard need in order to report measurements in physical units.
     """
     original_shape = image.shape
-    calibrated, offset = scale(image, cfg)
+    calibrated, offset, size = scale(image, cfg)
     return {
         "image": calibrated,
         "pixel_size_mm": calibrated_pixel_size_mm(original_shape, cfg),
         "scale": uniform_scale(original_shape, cfg.target_size),
         "offset": offset,
+        "content_size": size,
+        "content": content_mask(calibrated.shape, offset, size),
         "original_shape": original_shape,
     }

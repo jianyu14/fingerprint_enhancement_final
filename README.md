@@ -159,9 +159,9 @@ that measure rose.
 | Database | Orientation certainty | Coherence | Gabor response | Valid ridge area (%) |
 |---|---|---|---|---|
 | **DB1_B** optical | 0.810 → 0.958 (100%) | 0.704 → 0.925 (100%) | 431.0 → 638.6 (100%) | 76.3 → 90.2 (96%) |
-| **DB2_B** optical | 0.749 → 0.947 (100%) | 0.628 → 0.903 (99%) | 152.0 → 463.2 (100%) | 15.2 → 81.6 (100%) |
-| **DB3_B** thermal | 0.806 → 0.954 (100%) | 0.703 → 0.916 (100%) | 581.7 → 577.6 (39%) | 75.8 → 75.3 (50%) |
-| **DB4_B** synthetic | 0.746 → 0.954 (100%) | 0.628 → 0.910 (100%) | 230.8 → 600.7 (100%) | 38.5 → 85.7 (100%) |
+| **DB2_B** optical | 0.750 → 0.948 (100%) | 0.629 → 0.909 (100%) | 152.4 → 463.6 (100%) | 15.2 → 82.2 (100%) |
+| **DB3_B** thermal | 0.802 → 0.957 (100%) | 0.699 → 0.917 (99%) | 580.1 → 578.3 (41%) | 75.3 → 75.4 (56%) |
+| **DB4_B** synthetic | 0.756 → 0.957 (100%) | 0.637 → 0.911 (100%) | 241.3 → 625.2 (100%) | 40.5 → 90.6 (100%) |
 
 The two orientation measures improve on every image of every database, and
 they are the ones to weigh most heavily: they share no machinery with the
@@ -170,13 +170,20 @@ self-confirming.
 
 **DB3 is reported as measured, not as hoped.** On the thermal sweeping sensor
 the two Gabor-based measures do not improve across the database: the Gabor
-response falls slightly and rises on only 39% of images, and valid ridge area
-is flat. Its orientation certainty and coherence still improve on all 80. A
-candidate explanation, stated as a hypothesis and not a finding, is that
-thermal sweep reconstruction produces directional streaking, and a measure
-that rewards one strong orientation and weak others cannot tell a streak from
-a ridge, so removing sweep artefacts is recorded as a loss. This is discussed
-in section 4.2.2 of the report chapters.
+response falls slightly and rises on only 41% of images, and valid ridge area
+is flat. Its orientation certainty and coherence still improve on all 80 and
+79 of 80 respectively. A candidate explanation, stated as a hypothesis and not
+a finding, is that thermal sweep reconstruction produces directional
+streaking, and a measure that rewards one strong orientation and weak others
+cannot tell a streak from a ridge, so removing sweep artefacts is recorded as
+a loss. This is discussed in section 4.2.2 of the report chapters.
+
+Two segmentation defects were found and fixed after this anomaly was first
+reported, and DB3 had by far the most to gain from both, so they were an
+obvious alternative explanation for it. They are not the explanation: the
+anomaly is essentially unchanged across the fixes, moving from 39% to 41% of
+images improving on the Gabor response. The streaking hypothesis therefore
+still stands, and it still stands only as a hypothesis.
 
 None of these measures requires a reference: each is a property of the image
 itself.
@@ -195,7 +202,7 @@ examines the pixels the system chose to draw, so discarding a difficult region
 raises it. It is always reported beside **ridge coverage**, the share of the
 ridge visible in the capture that the output reproduces, which is what detects
 that. Over all 320 images the correlation between filtering less of the print
-and scoring higher on support is +0.24.
+and scoring higher on support is +0.32.
 
 The report chapters in `fes/docs` analyse twelve selected images in detail,
 chosen by a stated rule rather than by appearance; the table above is the
@@ -283,13 +290,13 @@ No noise is added anywhere. The images are used exactly as distributed.
   the largest limitation.** Ridge is lost in two places: some never enters the
   segmented print, and some enters it but is classified unrecoverable.
   Measured over all 320 images, the share of the visible ridge that is
-  detected, retained and filtered averages 91.5% on DB1, 79.3% on DB2, 73.5%
-  on DB3 and 77.1% on DB4; the worst single image retains 36.4%, and 218 of
-  the 320 fall below 85%. Enlarging the mask was tested and admitted more
-  background than it recovered print, so the conservative setting was kept,
-  but the cost is real and is reported rather than absorbed. Lowering the
-  unrecoverable threshold in the interface is the adjustment that recovers
-  the most on a degraded capture.
+  detected, retained and filtered averages 91.5% on DB1, 79.9% on DB2, 75.0%
+  on DB3 and 78.6% on DB4; the worst single image retains 50.7%, 40 images
+  fall under 70%, and 208 of the 320 fall below 85%. Enlarging the mask was
+  tested and admitted more background than it recovered print, so the
+  conservative setting was kept, but the cost is real and is reported rather
+  than absorbed. Lowering the unrecoverable threshold in the interface is the
+  adjustment that recovers the most on a degraded capture.
 - This limitation is invisible to ridge support and visible in ridge coverage
   and in the quality measures, which is the reason those are reported the way
   they are above. Raising the unrecoverable threshold from 2.5 to 8.0 discards

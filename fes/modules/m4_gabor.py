@@ -148,10 +148,24 @@ def segment(image, amplitude_blocks, valid, block=16,
     # way, so they are pushed below any threshold rather than being allowed to
     # influence it.
     valid_fraction = block_mean(valid, blocks_y, blocks_x) / 255.0
-    score = np.where(valid_fraction < 0.5, score.min(), score)
+    inside = valid_fraction >= 0.5
+    score = np.where(inside, score, score.min())
 
     scaled = cv2.normalize(score, None, 0, 255,
                            cv2.NORM_MINMAX).astype(np.uint8)
+    # Otsu reads the padded blocks as well as the captured ones. Taking the
+    # threshold over the captured blocks alone was tried and made the result
+    # worse, so it was not kept: a DB3 capture is almost entirely finger, and
+    # with the padding removed there is barely a background class left for
+    # Otsu to find, so the split falls inside the print instead. Measured over
+    # twenty images per database, the share of the visible ridge reaching the
+    # filter fell from 68.4 to 57.5 per cent on DB3 and from 93.2 to 93.1 on
+    # DB1. Rescuing the blocks that split cut, with an absolute amplitude
+    # floor, was tried next and also rejected: it restored the coverage but
+    # admitted the faint periphery with it, and ridge support on DB1, where
+    # nothing was wrong to begin with, fell from 96.0 to 88.6 per cent. The
+    # padding is left in the histogram, and it is excluded from ``valid``
+    # instead, which is what keeps the mask itself off it.
     threshold, _ = cv2.threshold(scaled, 0, 255,
                                 cv2.THRESH_BINARY + cv2.THRESH_OTSU)
 
@@ -286,7 +300,23 @@ def region_mask(mask, amplitude_blocks, coherence_blocks, frequency_valid,
     # background that segmentation had wrongly admitted. Ridge support on DB3
     # fell from 96.6 to 90.6 per cent. The same instability is why coherence
     # is not used in segment() either.
-    hopeless = inside & (amplitude_blocks < unrecoverable)
+    #
+    # The amplitude test is not trusted on its own, because there is one place
+    # it fails for a geometric reason rather than a lack of ridges: a singular
+    # point. The x-signature sums along the ridge direction over a 32 by 16
+    # oriented window, which assumes the ridges are parallel inside it. At a
+    # loop or whorl core they turn through a large angle within one window, so
+    # peaks from one part fall on valleys from another and the peak-to-valley
+    # swing collapses even though the ridges are perfectly clear. On DB2 110_5
+    # the core block measures 2.15 against a print median of 5.87, and the
+    # direction changes 25 times faster there than over the rest of the print,
+    # which used to punch a 914 pixel hole through the middle of the print.
+    # A block whose ridge frequency was MEASURED, rather than interpolated
+    # from its neighbours, has resolvable periodic structure by definition, so
+    # it is not written off on the amplitude test alone. Genuinely dead areas
+    # fail both tests and are still blanked.
+    hopeless = (inside & (amplitude_blocks < unrecoverable)
+                & ~frequency_valid)
 
     block_map = np.where(inside, RECOVERABLE, UNRECOVERABLE).astype(np.uint8)
     block_map[well_defined] = WELL_DEFINED

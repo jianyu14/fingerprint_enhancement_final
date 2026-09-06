@@ -60,14 +60,21 @@ def run_file(path, cfg=None, want_stages=False):
     """
     cfg = cfg or DEFAULT_CONFIG
     calibration = calibrate(dataset.read_raw(path), cfg.calibration)
-    result = run(calibration["image"], cfg, want_stages=want_stages)
+    result = run(calibration["image"], cfg, want_stages=want_stages,
+                 content=calibration["content"])
     result["calibration"] = calibration
     result["source_path"] = path
     return result
 
 
-def run(image, cfg=None, want_stages=False):
+def run(image, cfg=None, want_stages=False, content=None):
     """Run the full pipeline on a single greyscale image.
+
+    ``content`` marks where the frame holds real capture, as opposed to the
+    border the calibration adds to reach the common grid. It is passed on to
+    M1, which folds it into the validity mask every later stage measures over.
+    An image that was not calibrated has no such border, and None is correct
+    for it.
 
     Returns a dictionary holding every intermediate product the interface,
     the report and the evaluation harness need.
@@ -75,7 +82,7 @@ def run(image, cfg=None, want_stages=False):
     tune = (cfg or DEFAULT_CONFIG).tunables
 
     # M1: clean the image and recover which pixels carry real captured data.
-    pre = m1.run(image, tune.denoise_strength)
+    pre = m1.run(image, tune.denoise_strength, content=content)
     denoised = pre["image"]
     normalised = pre["normalised"]
 
