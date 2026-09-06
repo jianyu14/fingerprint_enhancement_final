@@ -271,8 +271,10 @@ class PipelineApp:
         self.output_view.pack(anchor="w", padx=2)
 
         tk.Label(inner, text="The enhanced greyscale is the enhancement "
-                 "itself, used for matching. The binary ridge map is derived "
-                 "from it and is the final result.", bg=BG, fg=MUTE,
+                 "itself, and the four quality measures are computed on it. "
+                 "The binary ridge map is the final result. Both are read "
+                 "from the same Gabor response; neither is made from the "
+                 "other.", bg=BG, fg=MUTE,
                  font=("Segoe UI", 8), wraplength=700,
                  justify="left").pack(anchor="w", padx=6, pady=(3, 0))
 
@@ -611,7 +613,7 @@ class PipelineApp:
                                   "the image as captured", size)
         outputs = np.hstack([
             self._captioned(result["enhanced"], "ENHANCED (GREYSCALE)",
-                            "the enhancement, for matching", size),
+                            "what the quality is measured on", size),
             self._captioned(result["binary"], "BINARY RIDGE MAP",
                             "the final result", size)])
         self._show(self.input_view, capture,

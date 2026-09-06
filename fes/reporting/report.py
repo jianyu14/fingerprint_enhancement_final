@@ -186,7 +186,7 @@ def _page_process(pdf, result, name):
     panels = [("Input", result["input"], "the image as captured")]
     panels += [(title, image, caption) for title, image, caption in stages]
     panels += [("Output 1: enhanced", result["enhanced"],
-                "the enhancement itself, for matching"),
+                "the enhancement itself; quality is measured on this"),
                ("Output 2: binary ridges", result["binary"],
                 "ridges isolated, for feature analysis")]
 
