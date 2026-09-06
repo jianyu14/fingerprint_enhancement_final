@@ -309,25 +309,30 @@ def _page_detection(pdf, result):
         ("Physical size",
          f"{width * pixel_mm:.1f} x {height * pixel_mm:.1f} mm",
          "from the capture resolution"),
-        ("Ridge objects detected", f"{summary['count']}",
-         "isolated ridge structures"),
-        ("Mean object area", f"{summary['mean_area_mm2']:.4f} mm2",
-         "average size of one ridge"),
-        ("Mean object perimeter", f"{summary['mean_perimeter_mm']:.3f} mm",
+        ("Connected ridge groups", f"{summary['count']}",
+         "ridges that touch count as one"),
+        ("Largest group holds",
+         f"{shape['largest_share_after']:.0f}% of the ink",
+         "high means the ridges have merged"),
+        ("Mean group area", f"{summary['mean_area_mm2']:.4f} mm2",
+         "average size of one group"),
+        ("Mean group perimeter", f"{summary['mean_perimeter_mm']:.3f} mm",
          "average outline length"),
-        ("Object shape (extent)",
+        ("Group shape (extent)",
          f"{shape['extent_before']:.3f} -> {shape['extent_after']:.3f}",
          direction),
     ]
     _table(figure, rows, top=0.42)
 
     figure.text(0.5, 0.13,
-                "Extent is the share of an object's bounding box that the "
-                "object fills. A ridge is a thin stroke and fills little of "
-                "its box; merged ridges fill most of it, so a fall in extent "
-                "means the output is built of separated ridge strokes. It is "
-                "measured on a plain binarisation of the capture and again on "
-                "the ridge map, over the same region.",
+                "One object is a group of ridge pixels connected to one "
+                "another, not a single ridge: ridges that touch at a "
+                "bifurcation or at the print boundary are returned as one "
+                "group. Extent is the share of a group's bounding box that "
+                "it fills - a network of separated ridges fills little of its "
+                "box, a merged mass fills most of it - measured on a plain "
+                "binarisation of the capture and again on the ridge map, over "
+                "the same region.",
                 ha="center", fontsize=8.5, color=_MUTED, wrap=True)
     pdf.savefig(figure)
     plt.close(figure)

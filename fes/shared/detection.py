@@ -45,7 +45,15 @@ def detect_foreground(mask: np.ndarray) -> dict:
 
 
 def detect_ridge_structures(binary: np.ndarray, cfg: DetectionConfig) -> list:
-    """Detect the individual ridge segments in a binary ridge map.
+    """Detect the connected ridge groups in a binary ridge map.
+
+    One object is a set of ridge pixels connected to one another, NOT a single
+    ridge. Ridges that touch anywhere - and in a fingerprint they routinely do,
+    at bifurcations and at the print boundary - are returned as one object. On
+    a typical DB1 capture the largest object holds about a fifth of the ridge
+    ink; on a merged thermal capture it can hold three quarters. Separating the
+    individual ridges would need skeletonisation and splitting at bifurcations,
+    which is minutiae extraction and outside the scope of this system.
 
     The input carries dark ridges on a light background, matching the output
     convention of stage 4. Returns per-object properties sorted by descending
@@ -90,10 +98,11 @@ def ridge_shape(denoised: np.ndarray, binary: np.ndarray, region: np.ndarray,
                 cfg: DetectionConfig, pixel_size_mm: float) -> dict:
     """Measure how ridge-like the detected objects are, before and after.
 
-    Extent is the share of an object's bounding box that the object fills. A
-    ridge is a long thin stroke and fills little of its box; a smudge where
-    neighbouring ridges have merged fills most of it. Lower extent therefore
-    means the output is built of separated ridge strokes rather than blobs.
+    Extent is the share of an object's bounding box that the object fills. An
+    object is a connected group of ridges: while the ridges are separated the
+    group is a network of thin strokes and fills little of its box, and as they
+    merge it becomes a solid mass that fills most of it. Lower extent therefore
+    means the ridges are still distinct from one another.
 
     This is what the object detection contributes to the evaluation, and it is
     not measurable by any of the four no-reference quality metrics: those read
@@ -122,11 +131,24 @@ def ridge_shape(denoised: np.ndarray, binary: np.ndarray, region: np.ndarray,
         return summarise_objects(detect_ridge_structures(scoped, cfg),
                                  pixel_size_mm)
 
+    def largest_share(image):
+        scoped = np.where(inside, image, 255).astype(np.uint8)
+        objects = detect_ridge_structures(scoped, cfg)
+        if not objects:
+            return 100.0
+        areas = np.array([o["area_px"] for o in objects], dtype=np.float64)
+        return float(100.0 * areas.max() / max(areas.sum(), 1.0))
+
     before, after = measure(naive), measure(binary)
     return {"extent_before": before["mean_extent"],
             "extent_after": after["mean_extent"],
             "count_before": before["count"], "count_after": after["count"],
-            "mean_area_mm2": after["mean_area_mm2"]}
+            "mean_area_mm2": after["mean_area_mm2"],
+            # Context rather than a quality figure: it shows when one merged
+            # mass dominates the print, which the mean over objects hides.
+            # Not reported as a metric because its direction is inconsistent -
+            # it falls on 100% of DB3 images but only 48% of DB4's.
+            "largest_share_after": largest_share(binary)}
 
 
 def draw_detections(image: np.ndarray, foreground: dict,

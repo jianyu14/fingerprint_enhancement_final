@@ -664,13 +664,15 @@ class PipelineApp:
                 ("Impulse repaired",
                  f"{result['impulse_pct']:.1f}% of pixels", INK),
             ]),
-            ("Ridge objects", [
+            ("Connected ridge groups", [
                 ("Shape (lower is better)",
                  f"{shape['extent_before']:.3f} → {shape['extent_after']:.3f}",
                  GOOD if shape["extent_after"] < shape["extent_before"]
                  else WARN),
-                ("Objects detected", f"{shape['count_after']}", INK),
-                ("Mean object area",
+                ("Groups detected", f"{shape['count_after']}", INK),
+                ("Largest group holds",
+                 f"{shape['largest_share_after']:.0f}% of the ink", INK),
+                ("Mean group area",
                  f"{shape['mean_area_mm2']:.3f} mm2", INK),
             ]),
             ("Print region", [
@@ -737,7 +739,7 @@ class PipelineApp:
             text=f"Print contour in green, bounding box in blue at "
                  f"({x}, {y}), size {width} x {height} px "
                  f"({width * pixel_mm:.1f} x {height * pixel_mm:.1f} mm). "
-                 f"{summary['count']} ridge structures detected, mean area "
+                 f"{summary['count']} connected ridge groups (ridges that touch count as one), mean area "
                  f"{summary['mean_area_mm2']:.3f} mm2.")
 
     # -------------------------------------------------------------- output ---
