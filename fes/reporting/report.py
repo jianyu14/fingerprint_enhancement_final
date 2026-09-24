@@ -32,6 +32,14 @@ _INK = "#0F172A"
 _MUTED = "#475569"
 _ACCENT = "#0369A1"
 
+# Display-only stage captions shared with the GUI.
+PROCESS_CAPTIONS = (
+    "Noise reduction and normalisation",
+    "Estimated local ridge direction",
+    "Estimated local ridge spacing",
+    "Regions selected for enhancement",
+)
+
 
 # ------------------------------------------------------------- helpers ---
 
@@ -81,56 +89,32 @@ def _heading(figure, text, subtitle=None, y=0.955):
 
 
 def _readings(result, measured=None):
-    """The values a reader should be able to interpret without the code."""
-    stats = result["region_stats"]
-    pixel_mm = result.get("calibration", {}).get("pixel_size_mm")
-    spacing = (f"{result['wavelength']:.1f} px"
-               + (f"  ({result['wavelength'] * pixel_mm:.2f} mm)"
-                  if pixel_mm else ""))
-    rows = [
-        ("Ridge spacing", spacing,
-         "distance between neighbouring ridges"),
-        ("Frequency measured directly",
-         f"{result['frequency_valid_pct']:.0f}% of blocks",
-         "the rest were interpolated from their neighbours"),
-        ("Input noise", f"sigma {result['noise_sigma']:.1f} grey levels",
-         "estimated from the flattest areas of the image"),
-        ("Impulse pixels repaired", f"{result['impulse_pct']:.1f}%",
-         "salt-and-pepper corrupted pixels replaced"),
-        ("Print coverage",
-         f"{stats['print_coverage_pct']:.0f}% of the frame",
-         "area identified as fingerprint rather than background"),
-        ("Well-defined regions",
-         f"{stats['well_defined_pct']:.0f}% of the print",
-         "ridge structure intact"),
-        ("Recoverable regions",
-         f"{stats['recoverable_pct']:.0f}% of the print",
-         "degraded but restorable from the surrounding flow"),
-        ("Unrecoverable regions",
-         f"{stats.get('unrecoverable_pct', 0.0):.0f}% of the print",
-         "left blank: no ridge evidence to restore"),
-        ("Quality verdict",
-         "ACCEPTED" if stats["accepted"] else "REJECTED",
-         f"the paper rejects below {stats['rejection_threshold']:.0f}% "
-         "recoverable"),
-    ]
+    """Evaluation metrics only, shared by PDF and saved readings."""
+    from .. import pipeline
+    rows = []
+    try:
+        support, coverage = pipeline.faithfulness(result)
+        rows += [
+            ("Ridge support", f"{support:.1f}%",
+             "output overlap with approximate evidence"),
+            ("Ridge coverage", f"{coverage:.1f}%",
+             "evidence overlap within detected print"),
+        ]
+    except Exception:
+        pass                    # never let one reading stop the export
     if measured:
-        # No-reference quality, the same image before and after. An FVC
-        # capture has no clean counterpart, so no full-reference measure is
-        # available or reported anywhere in this system.
+        # No-reference quality, the same image before and after. The capture
+        # has no clean counterpart, so no full-reference measure is reported.
         from ..evaluation import quality
-        described = quality.describe()
         for name in quality.METRICS:
-            label, direction = described[name]
             digits = 1 if name.endswith("_pct") else 3
             rows.append((
-                label.split(" (")[0],
-                f"{measured[f'{name}_before']:.{digits}f} -> "
+                quality.SHORT_NAME[name],
+                f"{measured[f'{name}_before']:.{digits}f} → "
                 f"{measured[f'{name}_after']:.{digits}f}",
-                f"{direction}; change "
+                f"{quality.DIRECTION[name]}; change "
                 f"{measured[f'{name}_delta']:+.{digits}f}"))
     return rows
-
 
 def _table(figure, rows, top=0.62, left=0.08):
     """Draw a label / value / meaning table."""
@@ -184,7 +168,8 @@ def _page_process(pdf, result, name):
              "each step, in the order the pipeline applies it")
 
     panels = [("Input", result["input"], "the image as captured")]
-    panels += [(title, image, caption) for title, image, caption in stages]
+    panels += [(title, image, PROCESS_CAPTIONS[index])
+               for index, (title, image, _caption) in enumerate(stages)]
     panels += [("Output 1: enhanced", result["enhanced"],
                 "the enhancement itself; quality is measured on this"),
                ("Output 2: binary ridges", result["binary"],
@@ -208,8 +193,8 @@ def _page_process(pdf, result, name):
 
     figure.text(0.5, 0.022,
                 "Both outputs are read from the same Gabor response, so "
-                "neither follows the other. Stage order follows "
-                "Hong, Wan and Jain (1998), section 2.2: "
+                "neither follows the other.\n"
+                "The pipeline adapts Hong, Wan and Jain (1998): "
                 "normalise, orientation, frequency, region mask, filter.",
                 ha="center", fontsize=8.5, color=_MUTED)
     pdf.savefig(figure)
@@ -222,48 +207,56 @@ def _page_regions(pdf, result, name):
 
     figure = plt.figure(figsize=_A4_LANDSCAPE)
     _heading(figure, "Where the enhancement was applied",
-             "the three-region classification of Hong, Wan and Jain, "
-             "section 2.6")
+             "project-specific rules inspired by Hong, Wan and Jain")
 
     for index, (image, title, caption) in enumerate((
             (result["input"], "Input", "as captured"),
             (m4.region_overlay(result["region_map"]), "Region classification",
              "green well-defined · orange recoverable · dark unrecoverable"),
             (result["binary"], "Binary ridge map",
-             "filtered only where ridge evidence exists"))):
+             "output retained in the selected regions"))):
         axes = figure.add_axes([0.05 + index * 0.315, 0.28, 0.28, 0.55])
         _show(axes, image, title, caption)
 
-    stats = result["region_stats"]
     figure.text(0.5, 0.16,
-                f"{stats['well_defined_pct']:.0f}% of the print is "
-                f"well-defined and {stats['recoverable_pct']:.0f}% is "
-                f"recoverable, so the image is "
-                f"{'accepted' if stats['accepted'] else 'rejected'}. "
-                "Unrecoverable areas are left blank rather than filled, "
-                "because there is no evidence there to restore.",
-                ha="center", fontsize=9, color=_MUTED, wrap=True)
+                "The region map shows where the system retained or excluded content.\n"
+                "These are estimated labels. The rule can also exclude visible ridges.",
+                ha="center", fontsize=9, color=_MUTED)
     pdf.savefig(figure)
     plt.close(figure)
 
 
 def _page_validation(pdf, result, overlay, agreement):
-    """Evidence that the ridges drawn are the ridges that were there."""
+    """Evidence that the ridges drawn are the ridges that were there.
+
+    Ridge support and ridge coverage are reported together, with the values
+    the readings panel shows, because support on its own rises whenever the
+    system draws less.
+    """
+    from .. import pipeline
+
     figure = plt.figure(figsize=_A4_PORTRAIT)
-    _heading(figure, "Is the result faithful?",
-             "enhanced ridges checked against the ridges in the image")
+    _heading(figure, "Ridge evidence overlap",
+             "an approximate check using the preprocessed input")
 
     axes = figure.add_axes([0.14, 0.42, 0.72, 0.46])
     _show(axes, overlay, None,
-          "green: the enhanced ridge follows a genuine ridge   ·   "
-          "red: no support in the image")
+          "green: overlaps dark-region evidence   ·   red: no overlap")
 
-    lines = [f"{agreement:.0f}% of the enhanced ridge pixels are supported "
-             "by a ridge in the input.",
-             "This check needs no reference image: the enhanced ridges are "
-             "compared against the ridges visible in the capture itself."]
-    lines.append("A high score here is what distinguishes restoring ridge "
-                 "structure from inventing it.")
+    try:
+        support, coverage = pipeline.faithfulness(result)
+    except Exception:
+        support, coverage = agreement, None
+
+    lines = [f"Ridge support {support:.1f}%: output ridge pixels overlapping "
+             "the approximate evidence mask."]
+    if coverage is not None:
+        lines.append(f"Ridge coverage {coverage:.1f}%: evidence pixels "
+                     "overlapping the output ridge map.")
+    lines += ["Read both together. Removing weakly supported ridges can "
+              "raise support while lowering coverage.",
+              "Evidence is limited by the detected foreground. Neither "
+              "measure proves correct ridges or complete segmentation."]
     y = 0.34
     for line in lines:
         figure.text(0.5, y, line, ha="center", fontsize=9, color=_MUTED,
@@ -271,7 +264,6 @@ def _page_validation(pdf, result, overlay, agreement):
         y -= 0.035
     pdf.savefig(figure)
     plt.close(figure)
-
 
 def _page_detection(pdf, result):
     """The detected print region and ridge objects, with what they measure."""
@@ -300,20 +292,20 @@ def _page_detection(pdf, result):
           "green contour  ·  blue bounding box  ·  orange ridge objects")
 
     x, y, width, height = foreground["bbox"]
-    direction = ("more ridge-like"
+    direction = ("lower box occupancy"
                  if shape["extent_after"] < shape["extent_before"]
-                 else "more blob-like")
+                 else "equal or higher box occupancy")
     rows = [
         ("Bounding box", f"({x}, {y}), {width} x {height} px",
          "the region the system enhanced"),
         ("Physical size",
          f"{width * pixel_mm:.1f} x {height * pixel_mm:.1f} mm",
-         "from the capture resolution"),
+         "from the recorded DPI and resize factor"),
         ("Connected ridge groups", f"{summary['count']}",
          "ridges that touch count as one"),
         ("Largest group holds",
          f"{shape['largest_share_after']:.0f}% of the ink",
-         "high means the ridges have merged"),
+         "connected pixels, not individual ridges"),
         ("Mean group area", f"{summary['mean_area_mm2']:.4f} mm2",
          "average size of one group"),
         ("Mean group perimeter", f"{summary['mean_perimeter_mm']:.3f} mm",
@@ -329,8 +321,8 @@ def _page_detection(pdf, result):
                 "another, not a single ridge: ridges that touch at a "
                 "bifurcation or at the print boundary are returned as one "
                 "group. Extent is the share of a group's bounding box that "
-                "it fills - a network of separated ridges fills little of its "
-                "box, a merged mass fills most of it - measured on a plain "
+                "it fills. Orientation, branching and fragmentation also "
+                "affect this value. It is measured on a plain "
                 "binarisation of the capture and again on the ridge map, over "
                 "the same region.",
                 ha="center", fontsize=8.5, color=_MUTED, wrap=True)
@@ -339,7 +331,14 @@ def _page_detection(pdf, result):
 
 
 def _page_method(pdf, result):
-    """What each module did, and the settings this run used."""
+    """What each module did, and the settings this run used.
+
+    The settings are listed under the names and in the order of the settings
+    row in the application, with the automatic denoise strength resolved to
+    the value it used, as the readings panel shows it.
+    """
+    from ..config import TUNABLE_CONTROLS
+
     figure = plt.figure(figsize=_A4_PORTRAIT)
     _heading(figure, "Method and settings",
              "after Hong, Wan and Jain, IEEE TPAMI 20(8), 1998")
@@ -357,17 +356,23 @@ def _page_method(pdf, result):
         figure.text(0.09, y, "Settings used for this run", fontsize=10.5,
                     weight="bold", color=_ACCENT)
         y -= 0.035
-        for name in tunables.__dataclass_fields__:
-            value = getattr(tunables, name)
-            shown = "automatic" if value is None else value
-            figure.text(0.11, y, name.replace("_", " "), fontsize=8.5,
-                        color=_MUTED)
-            figure.text(0.52, y, str(shown), fontsize=8.5, color=_INK,
+        for spec in TUNABLE_CONTROLS:
+            attribute, label = spec[0], spec[1]
+            value = getattr(tunables, attribute)
+            if value is None:
+                shown = (f"auto -> "
+                         f"{min(12.0, max(3.0, result['noise_sigma'])):.1f}"
+                         if attribute == "denoise_strength" else "automatic")
+            elif isinstance(value, float):
+                shown = f"{value:g}"
+            else:
+                shown = str(value)
+            figure.text(0.11, y, label, fontsize=8.5, color=_MUTED)
+            figure.text(0.52, y, shown, fontsize=8.5, color=_INK,
                         family="monospace")
             y -= 0.026
     pdf.savefig(figure)
     plt.close(figure)
-
 
 # ----------------------------------------------------------------- API ---
 
@@ -383,7 +388,7 @@ def export_single(result, name, out_path, overlay=None, agreement=None,
         _page_regions(pdf, result, name)
         if overlay is not None:
             _page_validation(pdf, result, overlay, agreement or 0.0)
-        _page_detection(pdf, result)
+        # Object detection is outside the current presentation and export.
         _page_method(pdf, result)
     return out_path
 
@@ -408,10 +413,8 @@ def export_contact_sheet(entries, out_path, columns=4):
             for index, (name, result) in enumerate(block):
                 row, column = divmod(index, columns)
                 _show(axes[row * 2][column], result["input"], name)
-                stats = result["region_stats"]
                 _show(axes[row * 2 + 1][column], result["binary"],
-                      f"{result['wavelength']:.1f} px  ·  "
-                      f"{stats['well_defined_pct']:.0f}% well-defined")
+                      "Binary ridge map")
             for index in range(len(block), rows * columns):
                 row, column = divmod(index, columns)
                 axes[row * 2][column].axis("off")

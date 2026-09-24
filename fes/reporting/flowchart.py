@@ -209,6 +209,7 @@ class Chart:
                 "down-right": ("bottom", "right",
                                "angle,angleA=-90,angleB=0,rad=0"),
                 "right-left": ("right", "left", "arc3,rad=0"),
+                "left-right": ("left", "right", "arc3,rad=0"),
             }[style]
             start, end = self._port(a, ports[0]), self._port(b, ports[1])
             axes.add_patch(FancyArrowPatch(
@@ -311,43 +312,44 @@ def build():
               "List the images in the folder", 2.75)
 
     chart.add("error", "io", a - 4.1, -5.6 * gap, "Show error message", 2.5)
-    chart.add("end_err", "terminator", a - 4.1, -6.8 * gap, "END", 2.0, 0.64)
 
     # --- column B: module 4, outputs, delivery ---------------------------
     chart.add("from_a", "connector", *at(b, 0.15), "A", 0.50, 0.50)
     chart.add("m4a", "predefined", *at(b, 1.35),
               "M4a  Region mask", _W, 0.86)
-    chart.add("accept", "decision", *at(b, 2.6),
-              "Enough\nrecoverable?", 2.9, 1.10)
-    chart.add("reject", "io", b + 4.0, -2.6 * gap, "Report image rejected",
-              2.6)
+    chart.add("accept", "process", *at(b, 2.6),
+              "Record retention status", 2.9, 0.80)
     chart.add("m4b", "predefined", *at(b, 3.85),
               "M4b  Gabor filtering", _W, 0.86)
     chart.add("out1", "io", b - 1.80, -5.05 * gap, "Enhanced greyscale", 2.6)
     chart.add("out2", "io", b + 1.80, -5.05 * gap, "Binary ridge map", 2.6)
     chart.add("detect", "process", *at(b, 6.25),
-              "Detect contour and ridge objects")
+              "Collect both outputs")
     # Evaluation is no-reference: both steps read the capture itself. There is
     # no ground-truth branch, because an FVC capture has no clean counterpart.
-    chart.add("quality", "process", *at(b, 7.45),
+    chart.add("quality", "predefined", *at(b, 7.45),
               "Measure quality before and after")
-    chart.add("verify", "process", *at(b, 8.65),
-              "Check ridges against the capture")
+    chart.add("verify", "predefined", *at(b, 8.65),
+              "Measure evidence overlap")
     chart.add("show", "io", *at(b, 9.85), "Display results and readings")
     chart.add("adjust", "decision", *at(b, 11.1), "Adjust a\nsetting?",
               2.6, 1.05)
-    chart.add("export", "document", *at(b, 12.35), "Save images and report",
-              _W, 0.88)
-    chart.add("more", "decision", *at(b, 13.6), "More\nimages?", 2.6, 1.05)
-    chart.add("end", "terminator", *at(b, 14.75), "END", 2.1, 0.64)
+    chart.add("export", "decision", *at(b, 12.35), "Export\nrequested?", 2.6, 1.05)
+    chart.add("save", "predefined", b + 4.1, -12.35 * gap,
+              "Prepare requested export", 2.9, 0.8)
+    chart.add("saved", "io", b + 4.1, -13.6 * gap,
+              "Write images or PDF", 2.9, 0.8)
+    chart.add("more", "decision", *at(b, 13.6), "Select another\nimage?", 2.6, 1.05)
+    chart.add("close", "decision", *at(b, 14.9), "Close\napplication?", 2.6, 1.05)
+    chart.add("end", "terminator", *at(b, 16.1), "END", 2.1, 0.64)
 
     for pair in (("start", "launch"), ("launch", "source"),
                  ("source", "kind"), ("read", "valid"),
-                 ("error", "end_err"), ("calib", "m1"), ("m1", "m2"),
+                 ("calib", "m1"), ("m1", "m2"),
                  ("m2", "m3"), ("m3", "to_b"), ("from_a", "m4a"),
                  ("m4a", "accept"), ("detect", "quality"),
                  ("quality", "verify"), ("verify", "show"),
-                 ("show", "adjust"), ("export", "more")):
+                 ("show", "adjust")):
         chart.link(*pair)
 
     # Both exits of the input decision, and both exits of the validity check.
@@ -357,19 +359,24 @@ def build():
     # block, whose left edge sits at b - _W / 2 = 5.83, on its right.
     chart.link("list", "read", None, "loop-right", lane=a + 5.55)
     chart.link("valid", "error", "No", "left-down")
+    chart.link("error", "source", None, "loop-left")
     chart.link("valid", "calib", "Yes")
-    # A rejected image is not a dead end: the run continues with the next one.
-    chart.link("accept", "reject", "No", "right-left")
-    chart.link("reject", "more", None, "loop-right")
-    chart.link("accept", "m4b", "Yes")
+    # The implementation records status but does not gate Gabor filtering.
+    chart.link("accept", "m4b")
     chart.link("m4b", "out1", None, "fork")
     chart.link("m4b", "out2", None, "fork")
     chart.link("out1", "detect", None, "down-left")
     chart.link("out2", "detect", None, "down-right")
     chart.link("adjust", "export", "No")
+    chart.link("export", "more", "No")
+    chart.link("export", "save", "Yes", "right-left")
+    chart.link("save", "saved")
+    chart.link("saved", "more", None, "left-right")
     # Changing a setting re-runs the whole pipeline, not only the filtering.
     chart.link("adjust", "m1", "Yes", "loop-across", lane=b - 2.85)
-    chart.link("more", "end", "No")
+    chart.link("more", "close", "No")
+    chart.link("close", "end", "Yes")
+    chart.link("close", "adjust", "No", "loop-right")
     chart.link("more", "source", "Yes", "loop-left")
     return chart
 
@@ -383,13 +390,13 @@ def build():
 _MODULES = {
     "m1": {
         "title": "M1  Preprocessing",
-        "subtitle": "removes sensor noise without removing ridge detail",
+        "subtitle": "reduces noise before ridge analysis",
         "steps": [
             ("process", "Detect the dead border"),
             ("process", "Fill it with background"),
             ("process", "Detect impulse pixels"),
             ("process", "Replace only those pixels"),
-            ("decision", "Impulses\nremain?"),
+            ("decision", "Impulses remain\nand passes left?"),
             ("process", "Estimate the noise level"),
             ("process", "Remove residual noise"),
             ("process", "Stretch the contrast"),

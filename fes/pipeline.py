@@ -30,6 +30,8 @@ Reference:
 
 import cv2
 import numpy as np
+from dataclasses import replace
+from pathlib import Path
 
 from .config import DEFAULT_CONFIG
 from .modules import m1_preprocess as m1
@@ -59,7 +61,17 @@ def run_file(path, cfg=None, want_stages=False):
     and the report can express measurements in millimetres.
     """
     cfg = cfg or DEFAULT_CONFIG
-    calibration = calibrate(dataset.read_raw(path), cfg.calibration)
+    calibration_cfg = cfg.calibration
+    # Apply FVC2004 metadata only when the path identifies that competition.
+    # DB<n> names alone are ambiguous across different FVC editions.
+    source = Path(path)
+    if any(p.name.upper() == "FVC2004" for p in source.parents):
+        database_name = dataset.database_of(str(source)).upper()
+        if database_name in dataset.DATABASE_INFO:
+            calibration_cfg = replace(calibration_cfg,
+                                      sensor_dpi=dataset.capture_dpi(str(source)))
+    calibration = calibrate(dataset.read_raw(path), calibration_cfg)
+    calibration["sensor_dpi"] = calibration_cfg.sensor_dpi
     result = run(calibration["image"], cfg, want_stages=want_stages,
                  content=calibration["content"])
     result["calibration"] = calibration
@@ -159,10 +171,9 @@ def run(image, cfg=None, want_stages=False, content=None):
         result["stages"] = [
             ("1. Denoised", denoised,
              f"noise {pre['noise_sigma']:.0f}, "
-             f"{pre['impulse_pct']:.0f}% impulse"),
+             f"{pre['impulse_pct']:.1f}% impulse flagged"),
             ("2. Orientation field", m2.visualise(field["orientation"]),
-             f"{block} px blocks, coh "
-             f"{field['coherence_blocks'].mean():.2f}"),
+             f"{block} px blocks; estimated ridge direction"),
             ("3. Ridge frequency", m3.visualise(freq["wavelength_blocks"],
                                                 image.shape),
              f"{freq['median_wavelength']:.1f} px, "
@@ -174,6 +185,39 @@ def run(image, cfg=None, want_stages=False, content=None):
     return result
 
 
+
+
+def faithfulness(result):
+    """Two overlap percentages against a local-contrast evidence mask.
+
+    Support uses output ridge area as denominator; coverage uses evidence
+    area. The evidence comes from the preprocessed image and is restricted
+    by the detected foreground before dilation. Neither is ground truth, and
+    neither establishes completeness outside the detected foreground.
+    Kept separate from validation_overlay to preserve that function's API.
+    """
+    denoised = result["preprocessed"]
+    drawn = (result["binary"] < 128) & (result["region_map"] > m4.UNRECOVERABLE)
+
+    background = cv2.GaussianBlur(denoised, (0, 0), 12)
+    visible = (background.astype(np.int16) - denoised.astype(np.int16)) > 8
+
+    # Restrict to the detected print, and to the real capture rather than the
+    # white border the calibration adds, BEFORE dilating. Dilating first and
+    # masking afterwards lets the one pixel allowance spill across the print
+    # boundary and inflates the coverage denominator by about 0.3 points.
+    visible = visible & (result["mask"] > 0)
+    if "calibration" in result:
+        visible = visible & (result["calibration"]["content"] > 0)
+    visible = cv2.dilate(visible.astype(np.uint8),
+                         np.ones((3, 3), np.uint8)) > 0
+
+    hit = float((drawn & visible).sum())
+    support = 100.0 * hit / max(int(drawn.sum()), 1)
+    coverage = 100.0 * hit / max(int(visible.sum()), 1)
+    return support, coverage
+
+
 def region_overlay(result):
     """Colour the three-region classification for the dashboard."""
     return m4.region_overlay(result["region_map"])
@@ -182,11 +226,10 @@ def region_overlay(result):
 def validation_overlay(result):
     """Overlay the enhanced ridges on the denoised input.
 
-    Green marks an enhanced ridge that coincides with a genuine dark ridge in
-    the input; red marks one with no support in the input. The reported
-    percentage is the fraction of enhanced ridge pixels that are supported,
-    which is the check that the enhancement is restoring ridges rather than
-    inventing them.
+    Green marks overlap with local dark-region evidence; red marks no overlap.
+    This is a heuristic, not a ground-truth classification. Missing output
+    ridges are not coloured. The legacy overlay uses a slightly different
+    mask order from faithfulness(), so its agreement can differ at boundaries.
     """
     denoised = result["preprocessed"]
     mask = result["region_map"] > m4.UNRECOVERABLE

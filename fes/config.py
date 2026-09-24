@@ -22,7 +22,7 @@ class CalibrationConfig:
     # FVC2004 DB1 is 640 x 480, DB2 328 x 364, DB3 300 x 480, DB4 288 x 384 -
     # so a common grid is what makes measurements comparable across them. It
     # is sized to the largest, and scaling is uniform with the shorter side
-    # padded, so no image is enlarged and none is distorted.
+    # padded. Smaller captures can be enlarged; aspect ratio is preserved.
     target_size: tuple = (640, 480)
     # Nominal capture resolution. The true value per database comes from
     # fes.shared.dataset.capture_dpi, which knows that FVC2004 DB3 is 512 dpi

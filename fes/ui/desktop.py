@@ -10,8 +10,8 @@ answered without navigating anywhere:
 
 An earlier version split those across separate tabs, so the input and the
 result were never visible together and the process was never visible as one
-thing. Object detection remains a separate view because it is a different task
-rather than a step of this one.
+thing. Object detection is not shown in the window; it remains available in
+the exported PDF report.
 
 The FVC captures have no clean counterpart, so nothing here compares a result
 against a reference image; quality is reported with the no-reference measures
@@ -21,6 +21,7 @@ Parameters that change the method's decisions are exposed as controls along
 the bottom, so their effect can be seen immediately rather than reasoned about.
 """
 
+import csv
 import os
 import queue
 import threading
@@ -56,42 +57,46 @@ BAD = "#EF4444"
 # person changing a value can find out what it changes.
 _SETTING_HELP = {
     "gabor_kernel":
-        "Width of the Gabor filter window, in pixels. It must be odd, so it "
-        "has a centre pixel, and it must be wide enough to hold at least one "
-        "ridge and its neighbouring valley - which is why the smallest "
-        "offered is 7 and not 3. Larger spans more ridges: steadier on noisy "
-        "prints, but it starts imposing a ridge flow of its own.",
+        "Side of the square Gabor window, in pixels. Odd sizes have a centre "
+        "pixel. The 7 to 25 range is an implementation choice, not a universal "
+        "limit. A larger window includes more surrounding structure and can "
+        "mix directions near curved ridges.",
     "gabor_sigma":
         "Width of the Gaussian envelope inside that window. Small keeps the "
-        "filter local and faithful; large averages over more of the "
-        "neighbourhood, which resists noise but is more willing to invent a "
-        "ridge where none was.",
+        "filter local; large gives distant pixels more weight. Either choice "
+        "can lose detail when local direction or spacing is estimated poorly.",
     "block_size":
         "Side of the square block the orientation and ridge spacing are "
         "measured over, in pixels. Small follows tight curvature near the "
         "core but is noisier; large is steadier but smooths that curvature "
         "away.",
     "denoise_strength":
-        "Strength of the non-local means filter. At the lowest setting the "
-        "value is chosen automatically from the noise measured in the image, "
-        "which is the default. Raise it to clean a very noisy print at the "
-        "cost of fine detail.",
+        "Strength of Non-Local Means only. Zero disables this filter; the "
+        "switching median and other preprocessing still run. Auto estimates "
+        "the noise and limits the strength to 3 to 12. Manual values are 0 to "
+        "20. Stronger filtering can remove useful detail. Use Auto to return "
+        "to automatic strength.",
     "segment_grow":
         "How far the detected print outline is pushed outward, in pixels. "
         "The block measurements lose part of a block at the edge, so a little "
         "growth recovers the faint periphery; too much lets background in, "
         "and background gets enhanced into ridges that were never there.",
     "unrecoverable_amplitude":
-        "How weak the ridge signal may be before an area is declared beyond "
-        "recovery and left blank. Raise it to be stricter and blank more; "
-        "lower it to attempt more, at the risk of drawing ridges on no "
-        "evidence.",
+        "Amplitude cutoff for excluding weak-signal areas. Raise it to exclude "
+        "more; lower it to retain more. Small excluded islands are reinstated "
+        "by cleanup. This classification can be wrong and is not proof that "
+        "the original ridge information is unrecoverable.",
 }
 
 
 # Width of the settings-name column, in characters: the longest label plus a
 # space, so adding a setting with a longer name widens the column by itself.
 _LABEL_WIDTH = max(len(spec[1]) for spec in TUNABLE_CONTROLS) + 1
+
+# Pixels available to a reading's value, once the readings panel (292 px), its
+# padding and the label column beside it are taken off. A value wider than
+# this wraps onto the next line rather than being cut off at the panel edge.
+_VALUE_WRAP = 132
 
 
 class PipelineApp:
@@ -178,7 +183,8 @@ class PipelineApp:
         self.tabs = ttk.Notebook(self.root)
         self.tabs.pack(fill="both", expand=True, padx=16, pady=8)
         self._tab_workspace()
-        self._tab_detection()
+        # The Object detection tab is not shown. The detection code, its two
+        # methods below and the detection page of the exported PDF are kept.
 
         footer = tk.Frame(self.root, bg=PANEL)
         footer.pack(fill="x", side="bottom")
@@ -397,9 +403,6 @@ class PipelineApp:
             current = getattr(self._tunables, attribute)
             base = low if current is None else current
             stored = snap(base + direction * step)
-            # Zero denoising means "decide from the image", the default.
-            if attribute == "denoise_strength" and stored <= low:
-                stored = None
             show(stored)
             if getattr(self._tunables, attribute) != stored:
                 self._tunables = self._tunables.replace(**{attribute: stored})
@@ -412,6 +415,14 @@ class PipelineApp:
         plus.pack(side="right", padx=(3, 0))
         readout.pack(side="right", padx=3, ipady=1)
         minus.pack(side="right")
+
+        if attribute == "denoise_strength":
+            def use_auto():
+                self._tunables = self._tunables.replace(denoise_strength=None)
+                show(None)
+                self._schedule_rerun()
+            ttk.Button(holder, text="Auto", width=4, style="G.TButton",
+                       command=use_auto).pack(side="right", padx=3)
 
         show(getattr(self._tunables, attribute))
         self._sliders[attribute] = (show, spec)
@@ -526,7 +537,6 @@ class PipelineApp:
                  + (f"   ·   {database}" if database else "")
                  + (f"   ·   {detail}" if detail else ""), fg=INK)
         self._render_workspace(result)
-        self._render_detection(result)
         self.status.set(f"Done: {os.path.basename(path)}")
 
     # ----------------------------------------------------------- rendering ---
@@ -559,24 +569,56 @@ class PipelineApp:
     _MAIN_PANEL = (235, 275)
     _STEP_PANEL = (150, 175)
 
+    @staticmethod
+    def _wrap_panel_text(text, width, scale):
+        """Wrap using rendered pixel widths, without discarding text."""
+        lines, current = [], ""
+        for word in (text or "").split():
+            candidate = (current + " " + word).strip()
+            if cv2.getTextSize(candidate, cv2.FONT_HERSHEY_SIMPLEX,
+                               scale, 1)[0][0] <= width:
+                current = candidate
+                continue
+            if current:
+                lines.append(current)
+                current = ""
+            for char in word:
+                if current and cv2.getTextSize(
+                        current + char, cv2.FONT_HERSHEY_SIMPLEX,
+                        scale, 1)[0][0] > width:
+                    lines.append(current)
+                    current = ""
+                current += char
+        if current:
+            lines.append(current)
+        return lines
+
+    def _stack_panels(self, panels):
+        """Keep image sizes aligned while allowing captions to grow."""
+        height = max(panel.shape[0] for panel in panels)
+        return np.hstack([cv2.copyMakeBorder(
+            panel, 0, height - panel.shape[0], 0, 0,
+            cv2.BORDER_CONSTANT, value=self._BGR_PANEL) for panel in panels])
+
     def _captioned(self, image, title, caption=None, size=None):
         size = size or self._STEP_PANEL
         panel = self._fit(image, size)
-        bar = 34 if caption else 22
+        title_lines = self._wrap_panel_text(title, size[0] - 12, 0.42)
+        caption_lines = self._wrap_panel_text(caption, size[0] - 12, 0.35)
+        bar = 10 + 18 * len(title_lines) + 16 * len(caption_lines)
         panel = cv2.copyMakeBorder(panel, 0, bar, 0, 0, cv2.BORDER_CONSTANT,
                                    value=self._BGR_PANEL)
-        cv2.putText(panel, title, (6, size[1] + 14),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.42, self._BGR_INK, 1,
-                    cv2.LINE_AA)
-        if caption:
-            # Truncate by the panel's actual width rather than a fixed count,
-            # so a caption is never cut off mid-word by a narrower panel.
-            limit = max(int((size[0] - 12) / 5.6), 8)
-            text = (caption if len(caption) <= limit
-                    else caption[:limit - 1].rstrip() + "...")
-            cv2.putText(panel, text, (6, size[1] + 28),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.32, self._BGR_MUTE, 1,
+        y = size[1] + 16
+        for line in title_lines:
+            cv2.putText(panel, line, (6, y),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.42, self._BGR_INK, 1,
                         cv2.LINE_AA)
+            y += 18
+        for line in caption_lines:
+            cv2.putText(panel, line, (6, y),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.35, self._BGR_MUTE, 1,
+                        cv2.LINE_AA)
+            y += 16
         return cv2.copyMakeBorder(panel, 2, 2, 2, 2, cv2.BORDER_CONSTANT,
                                   value=self._BGR_BG)
 
@@ -597,7 +639,7 @@ class PipelineApp:
         # so all three are read across in one line at the same size.
         capture = self._captioned(result["input"], "INPUT",
                                   "the image as captured", size)
-        outputs = np.hstack([
+        outputs = self._stack_panels([
             self._captioned(result["enhanced"], "ENHANCED (GREYSCALE)",
                             "what the quality is measured on", size),
             self._captioned(result["binary"], "BINARY RIDGE MAP",
@@ -612,17 +654,18 @@ class PipelineApp:
         overlay, agreement = pipeline.validation_overlay(result)
         panel = self._captioned(
             overlay, "RIDGE VALIDATION",
-            f"{agreement:.0f}% of drawn ridges are supported", size)
+            "Approximate overlap with input evidence", size)
         self._show(self.check_view, panel, (panel.shape[1], panel.shape[0]))
         self.check_note.config(
-            text=f"Green: the enhanced ridge follows a genuine ridge in the "
-                 f"input.   Red: no support in the input.   "
-                 f"Supported: {agreement:.0f}%.",
-            fg=(GOOD if agreement >= 80 else WARN))
+            text=f"Green: overlaps local dark-region evidence. Red: no overlap. "
+                 f"This is an approximate "
+                 f"check, not proof of correct ridges. Missing ridges may be uncoloured.",
+            fg=INK)
 
-        panels = [self._captioned(image, title, caption, self._STEP_PANEL)
-                  for title, image, caption in result["stages"]]
-        strip = np.hstack(panels)
+        panels = [self._captioned(image, title, report.PROCESS_CAPTIONS[index],
+                                  self._STEP_PANEL)
+                  for index, (title, image, _caption) in enumerate(result["stages"])]
+        strip = self._stack_panels(panels)
         self._show(self.process_view, strip, (strip.shape[1], strip.shape[0]))
         self._render_readings(result)
 
@@ -630,62 +673,17 @@ class PipelineApp:
         for widget in self.readings.winfo_children():
             widget.destroy()
 
-        stats = result["region_stats"]
-        pixel_mm = result["calibration"]["pixel_size_mm"]
-        # What the object detection contributes to the measurements, rather
-        # than only to its own tab: are the ridges separated strokes or blobs?
-        shape = detection.ridge_shape(
-            result["preprocessed"], result["binary"],
-            (result["region_map"] > 0).astype(np.uint8) * 255,
-            DEFAULT_CONFIG.detection, pixel_mm)
-        tune = result.get("tunables", DEFAULT_CONFIG.tunables)
-        groups = [
-            ("Ridge structure", [
-                ("Ridge spacing",
-                 f"{result['wavelength']:.1f} px "
-                 f"({result['wavelength'] * pixel_mm:.2f} mm)", INK),
-                ("Measured directly",
-                 f"{result['frequency_valid_pct']:.0f}% of blocks", INK),
-            ]),
-            ("Image quality", [
-                ("Noise level",
-                 f"sigma {result['noise_sigma']:.1f}", INK),
-                # "auto" on the control is not a value, so show what it
-                # resolved to for this image: the measured noise, held
-                # between the same bounds nlm_denoise applies.
-                ("Denoise strength used",
-                 (f"{tune.denoise_strength:g}"
-                  if tune.denoise_strength is not None else
-                  f"auto -> {min(12.0, max(3.0, result['noise_sigma'])):.1f}"),
-                 INK),
-                ("Impulse repaired",
-                 f"{result['impulse_pct']:.1f}% of pixels", INK),
-            ]),
-            ("Connected ridge groups", [
-                ("Shape (lower is better)",
-                 f"{shape['extent_before']:.3f} → {shape['extent_after']:.3f}",
-                 GOOD if shape["extent_after"] < shape["extent_before"]
-                 else WARN),
-                ("Groups detected", f"{shape['count_after']}", INK),
-                ("Largest group holds",
-                 f"{shape['largest_share_after']:.0f}% of the ink", INK),
-                ("Mean group area",
-                 f"{shape['mean_area_mm2']:.3f} mm2", INK),
-            ]),
-            ("Print region", [
-                ("Coverage",
-                 f"{stats['print_coverage_pct']:.0f}% of frame", INK),
-                ("Well-defined",
-                 f"{stats['well_defined_pct']:.0f}% of print", GOOD),
-                ("Recoverable",
-                 f"{stats['recoverable_pct']:.0f}% of print", WARN),
-                ("Unrecoverable",
-                 f"{stats.get('unrecoverable_pct', 0):.0f}% of print", MUTE),
-                ("Verdict",
-                 "ACCEPTED" if stats["accepted"] else "REJECTED",
-                 GOOD if stats["accepted"] else BAD),
-            ]),
-        ]
+        groups = []
+        try:
+            support, coverage = pipeline.faithfulness(result)
+            groups.append(("Ridge overlap (read together)", [
+                ("Ridge support",
+                 f"{support:.1f}% output overlaps evidence", INK),
+                ("Ridge coverage",
+                 f"{coverage:.1f}% evidence overlaps output", INK),
+            ]))
+        except Exception:
+            pass
         if self._quality:
             # No-reference quality of this image, measured on the capture and
             # again on the enhanced result. There is no clean counterpart of
@@ -714,8 +712,15 @@ class PipelineApp:
                 line.pack(fill="x", padx=10, pady=1)
                 tk.Label(line, text=label, bg=PANEL, fg=MUTE, anchor="w",
                          font=("Segoe UI", 8), width=21).pack(side="left")
+                # The panel is 292 px wide and the label column takes about
+                # 140 of it, so a value longer than roughly a dozen
+                # characters used to run off the edge and be cut. Wrapping
+                # it continues the text on the next line instead, and the
+                # row grows to fit rather than hiding the rest.
                 tk.Label(line, text=value, bg=PANEL, fg=colour, anchor="w",
-                         font=("Consolas", 9)).pack(side="left")
+                         justify="left", wraplength=_VALUE_WRAP,
+                         font=("Consolas", 9)).pack(side="left", fill="x",
+                                                    expand=True)
 
     def _render_detection(self, result):
         self._foreground = detection.detect_foreground(result["mask"])
@@ -723,7 +728,7 @@ class PipelineApp:
             result["binary"], DEFAULT_CONFIG.detection)
         canvas = detection.draw_detections(result["enhanced"],
                                            self._foreground, self._objects)
-        pair = np.hstack([
+        pair = self._stack_panels([
             self._captioned(result["input"], "INPUT", None, (330, 380)),
             self._captioned(canvas, "DETECTED REGION AND RIDGES", None,
                             (330, 380))])
@@ -742,20 +747,34 @@ class PipelineApp:
     # -------------------------------------------------------------- output ---
 
     def save_results(self):
-        """Write the enhanced images beside whatever else the run produced."""
+        """Write what the window shows: the images and every reading.
+
+        The readings file is built from the same rows as the exported PDF, so
+        the screen, the report and the saved files all carry the same values.
+        """
         if self._result is None:
             messagebox.showwarning("Nothing to save", "Load an image first.")
             return
         name = os.path.splitext(os.path.basename(self._image_path))[0]
         os.makedirs(self.out_dir, exist_ok=True)
+        overlay, _agreement = pipeline.validation_overlay(self._result)
         written = []
         for suffix, image in (("_enhanced.png", self._result["enhanced"]),
                               ("_binary.png", self._result["binary"]),
                               ("_regions.png",
-                               pipeline.region_overlay(self._result))):
+                               pipeline.region_overlay(self._result)),
+                              ("_validation.png", overlay)):
             path = os.path.join(self.out_dir, name + suffix)
             cv2.imwrite(path, image)
             written.append(os.path.basename(path))
+
+        readings_path = os.path.join(self.out_dir, name + "_readings.csv")
+        with open(readings_path, "w", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(["reading", "value", "meaning"])
+            writer.writerows(report._readings(self._result, self._quality))
+        written.append(os.path.basename(readings_path))
+
         self.status.set(f"Saved {', '.join(written)} to {self.out_dir}")
         messagebox.showinfo("Saved",
                             "Written to:\n" + self.out_dir + "\n\n"
